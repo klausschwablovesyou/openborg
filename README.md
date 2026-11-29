@@ -74,6 +74,10 @@ Create a GitHub App with the read permissions you need for repository metadata, 
 
 The vault works when the server has a 32-byte hex `OPENBORG_VAULT_KEY`. If you’re upgrading an existing installation, generate one with `openssl rand -hex 32`, save it in `.env`, and recreate the API and dispatcher. Back up that key separately from the database. For GitHub or Slack, choose **Doppler** as the secret source and supply the project, config, secret name, and a read-only service token. OpenBorg reads the referenced value at use time. [Doppler service tokens](https://docs.doppler.com/docs/service-tokens) [Vault security](docs/SECURITY.md)
 
+## Connect monitoring
+
+Add a **DigitalOcean**, **Cloudflare**, or **New Relic** credential in **Vault**, enter the allowed resource IDs, and grant the agents that should use it. These connections can use a vault token or a Doppler reference. Agents can check Droplet status and CPU counters, Cloudflare zone status, and New Relic transaction counts, error rate, and latency. [Permissions and supported reads](docs/DEPLOYMENT.md#monitoring-connectors)
+
 ## Run work in the background
 
 Open **Automations**, choose an agent and browser profile, and enter a task. Use a one-time date, a recurring cron schedule, a webhook, or **Run now**. Scheduled work can start a stopped computer and runs without an open browser tab. Pause schedules, cancel runs, and see recent outcomes in execution history. OpenBorg retries transient desktop startup failures before it contacts the model.

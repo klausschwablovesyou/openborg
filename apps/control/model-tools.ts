@@ -1,4 +1,5 @@
 import type { ProviderUsage } from './usage.ts'
+import { cloudKinds, cloudServices, type CloudKind } from './cloud-kinds.ts'
 
 export type ToolResult = { text?: string; image?: string }
 export type ModelTurn = {
@@ -6,6 +7,7 @@ export type ModelTurn = {
   instructions: string
   slackConnections?: { id: string; name: string; channels: string[] }[]
   githubConnections?: { id: string; name: string; repositories: string[] }[]
+  cloudConnections?: { id: string; name: string; kind: CloudKind; resources: string[] }[]
   history: { role: 'user' | 'assistant'; content: string }[]
   signal: AbortSignal
   output: (delta: string) => void
@@ -50,10 +52,21 @@ export function availableTools(turn: ModelTurn) {
     name: 'slack_history', description: 'Read recent messages from an authorized Slack channel.',
     input_schema: schema({ connection: { type: 'string' }, channel: { type: 'string' } }, ['connection', 'channel']),
   })
+  for (const kind of cloudKinds) {
+    if (!turn.cloudConnections?.some(connection => connection.kind === kind)) continue
+    const service = cloudServices[kind]
+    enabled.push({
+      name: kind, description: 'Read ' + service.name + ' data for a granted resource. Available operations: ' + service.operations.join(', ') + '.',
+      input_schema: schema({
+        connection: { type: 'string' }, resource: { type: 'string', description: service.resource },
+        operation: { type: 'string', enum: service.operations },
+      }, ['connection', 'resource', 'operation']),
+    })
+  }
   return enabled
 }
 
-export function systemPrompt({ instructions, githubConnections, slackConnections }: ModelTurn) {
+export function systemPrompt({ instructions, githubConnections, slackConnections, cloudConnections }: ModelTurn) {
   return [
     'You operate an isolated OpenBorg Linux desktop. Use tools to perform the owner’s requested work in the computer and report actual results.',
     'Use the visible browser when appropriate. Save requested files under /workspace.',
@@ -61,5 +74,6 @@ export function systemPrompt({ instructions, githubConnections, slackConnections
     instructions,
     githubConnections?.length ? 'GitHub connections (opaque IDs and allowed repositories): ' + JSON.stringify(githubConnections) : '',
     slackConnections?.length ? 'Slack connections (opaque IDs and allowed channels): ' + JSON.stringify(slackConnections) : '',
+    cloudConnections?.length ? 'Monitoring connections (opaque IDs and allowed resources): ' + JSON.stringify(cloudConnections) : '',
   ].join('\n')
 }

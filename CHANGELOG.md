@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.12.0
+
+- Added scoped DigitalOcean Droplet, Cloudflare zone, and New Relic transaction monitoring connectors in the vault, with Doppler references and audit events.
+- Stabilized the native CI takeover test by waiting for the remote browser to finish navigating before checking its result.
+
 ## 0.11.0
 
 - Added operator-configured OpenAI-compatible Responses endpoints with per-agent model selection, including slash-separated model IDs and private local inference endpoints.

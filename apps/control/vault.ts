@@ -7,6 +7,8 @@ import { RuntimeError } from './runtime.ts'
 import { credentialKinds, seal, unseal, vaultKey, type CredentialKind } from './vault-crypto.ts'
 import { slackConnection, slackHistory, slackRequest, type SlackConnection } from './slack.ts'
 import { githubConnection, githubRead, githubRequest, resolvedGitHubApp, validateGitHubKey } from './github.ts'
+import { cloudConnection, cloudRead, cloudRequest, validCloudResource } from './cloud.ts'
+import { cloudKinds, cloudServices, isCloudKind, type CloudKind } from './cloud-kinds.ts'
 
 const idSchema = z.uuid()
 const key = vaultKey()
@@ -51,14 +53,20 @@ export function vault(app: FastifyInstance) {
   })
   app.post('/api/vault', async (request, reply) => {
     const encryption = requireKey()
-    const { name, kind, value, connection, slack } = z.object({
+    const { name, kind, value, connection, slack, cloud } = z.object({
       name: z.string().trim().min(1).max(80),
       kind: z.enum(credentialKinds),
       value: z.string().min(1).max(12000).optional(),
       connection: githubConnection.optional(),
       slack: slackConnection.optional(),
+      cloud: cloudConnection.optional(),
     }).parse(request.body)
-    if (kind === 'github_app' ? !connection : kind === 'slack_bot' ? !slack : !value) throw new RuntimeError(400, 'Fill in the credential fields')
+    if (kind === 'github_app' ? !connection : kind === 'slack_bot' ? !slack : isCloudKind(kind) ? !cloud : !value) {
+      throw new RuntimeError(400, 'Fill in the credential fields')
+    }
+    if (isCloudKind(kind) && cloud?.resources.some(id => !validCloudResource(kind, id))) {
+      throw new RuntimeError(400, 'Check the resource IDs for ' + cloudServices[kind].name)
+    }
     if (connection?.privateKey && kind === 'github_app') {
       try { validateGitHubKey(connection.privateKey) }
       catch { throw new RuntimeError(400, 'Enter a valid GitHub App RSA private key') }
@@ -66,11 +74,14 @@ export function vault(app: FastifyInstance) {
     const id = randomUUID()
     const github = kind === 'github_app' ? connection : undefined
     const slackBot = kind === 'slack_bot' ? slack : undefined
+    const cloudToken = isCloudKind(kind) ? cloud : undefined
+    const brokered = github ?? slackBot ?? cloudToken
     await transaction(async client => {
       await client.query('INSERT INTO vault_credentials (id, name, kind, sealed, metadata) VALUES ($1,$2,$3,$4,$5)', [
-        id, name, kind, seal(encryption, id, kind, github || slackBot ? JSON.stringify(github ?? slackBot) : value!),
+        id, name, kind, seal(encryption, id, kind, brokered ? JSON.stringify(brokered) : value!),
         github ? { repositories: github.repositories, source: github.doppler ? 'doppler' : 'vault' }
-          : slackBot ? { channels: slackBot.channels, source: slackBot.doppler ? 'doppler' : 'vault', notifications: slackBot.notifications } : {},
+          : slackBot ? { channels: slackBot.channels, source: slackBot.doppler ? 'doppler' : 'vault', notifications: slackBot.notifications }
+          : cloudToken ? { resources: cloudToken.resources, source: cloudToken.doppler ? 'doppler' : 'vault' } : {},
       ])
       await audit(client, 'created', id)
     })
@@ -95,20 +106,25 @@ export function vault(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>('/api/vault/:id/test', async request => {
     const encryption = requireKey()
     const id = idSchema.parse(request.params.id)
-    const { rows: [item] } = await db.query<{ sealed: Buffer }>(
-      "SELECT sealed FROM vault_credentials WHERE id = $1 AND kind = 'github_app' AND revoked_at IS NULL", [id],
+    const { rows: [item] } = await db.query<{ kind: CredentialKind; sealed: Buffer }>(
+      'SELECT kind, sealed FROM vault_credentials WHERE id = $1 AND kind = ANY($2) AND revoked_at IS NULL', [id, ['github_app', ...cloudKinds]],
     )
-    if (!item) throw new RuntimeError(404, 'GitHub connection unavailable')
+    if (!item) throw new RuntimeError(404, 'Connection unavailable')
     const signal = AbortSignal.timeout(15000)
     try {
-      const connection = githubConnection.parse(JSON.parse(unseal(encryption, id, 'github_app', item.sealed)))
-      const github = await resolvedGitHubApp(connection, signal)
-      await githubRead(github, { connection: id, repository: github.repositories[0], operation: 'repository' }, signal)
+      const secret = JSON.parse(unseal(encryption, id, item.kind, item.sealed))
+      if (isCloudKind(item.kind)) {
+        const connection = cloudConnection.parse(secret)
+        await cloudRead(item.kind, connection, connection.resources[0], cloudServices[item.kind].operations[0], signal)
+      } else {
+        const github = await resolvedGitHubApp(githubConnection.parse(secret), signal)
+        await githubRead(github, { connection: id, repository: github.repositories[0], operation: 'repository' }, signal)
+      }
       await audit(db, 'tested', id)
       return { ready: true }
     } catch {
       await audit(db, 'test_failed', id)
-      throw new RuntimeError(422, 'Could not verify the connection. Check Doppler, the GitHub App key, and repository permissions.')
+      throw new RuntimeError(422, 'Could not verify the connection. Check the credential source and resource permissions.')
     }
   })
   app.post<{ Params: { id: string } }>('/api/vault/:id/revoke', async request => {
@@ -123,6 +139,43 @@ export function vault(app: FastifyInstance) {
       return { revoked: true }
     })
   })
+}
+
+export async function cloudConnections(agent: string) {
+  if (!key) return []
+  const { rows } = await db.query<{ id: string; name: string; kind: CloudKind; resources: string[] }>(`
+    SELECT c.id, c.name, c.kind, c.metadata -> 'resources' AS resources
+    FROM vault_credentials c JOIN vault_grants g ON g.credential_id = c.id
+    WHERE c.kind = ANY($2) AND c.revoked_at IS NULL AND g.agent_id = $1
+  `, [agent, cloudKinds])
+  return rows
+}
+
+export async function useCloud(kind: CloudKind, agent: string, input: unknown, signal: AbortSignal) {
+  const args = cloudRequest.safeParse(input)
+  if (!key || !args.success) return { text: 'Select a granted connection, resource ID, and read operation' }
+  const { connection, resource, operation } = args.data
+  const { rows: [record] } = await db.query<{ sealed: Buffer; allowed: boolean }>(`
+    SELECT c.sealed, (g.agent_id IS NOT NULL AND c.revoked_at IS NULL) AS allowed
+    FROM vault_credentials c LEFT JOIN vault_grants g ON g.credential_id = c.id AND g.agent_id = $2
+    WHERE c.id = $1 AND c.kind = $3
+  `, [connection, agent, kind])
+  if (!record) return { text: 'Connection unavailable' }
+  const operations: readonly string[] = cloudServices[kind].operations
+  const detail = validCloudResource(kind, resource) && operations.includes(operation) ? operation + ' ' + resource : undefined
+  try {
+    const config = record.allowed && cloudConnection.parse(JSON.parse(unseal(key, connection, kind, record.sealed)))
+    if (!detail || !config || !config.resources.includes(resource)) {
+      await audit(db, 'denied', connection, agent, detail)
+      return { text: 'Connection, resource, or operation unavailable' }
+    }
+    const text = await cloudRead(kind, config, resource, operation, AbortSignal.any([signal, AbortSignal.timeout(15_000)]))
+    await audit(db, 'used', connection, agent, detail)
+    return { text }
+  } catch {
+    await audit(db, 'failed', connection, agent, detail)
+    return { text: cloudServices[kind].name + ' request failed. Check token and resource permissions.' }
+  }
 }
 
 export async function githubConnections(agent: string) {

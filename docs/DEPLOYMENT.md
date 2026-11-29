@@ -18,6 +18,16 @@ For OpenRouter, use `OPENBORG_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1` 
 
 Set `OPENBORG_COMPATIBLE_MODEL` to provide a default, or enter a model ID when creating or editing the agent. Apply settings with `docker compose up -d api dispatcher`. Billing shows reported tokens and marks cost as unknown for this provider.
 
+## Monitoring connectors
+
+Add the credential type in **Vault**, enter its allowed resource IDs, and choose a token or Doppler reference. Use **Test connection** to verify the first resource, then grant access to the agents that need it. The same grants apply to interactive tasks and automations.
+
+| Service | Scope and data |
+| --- | --- |
+| DigitalOcean | Enter numeric Droplet IDs. Use `droplet:read` for metadata and `monitoring:read` for the last hour of CPU counters. [Droplet API](https://docs.digitalocean.com/products/droplets/reference/api/droplets/) · [Monitoring API](https://docs.digitalocean.com/products/monitoring/reference/api/) |
+| Cloudflare | Enter 32-character zone IDs. Use a token with zone read access on the selected zones. Agents can read name, type, and status. [Zone API](https://developers.cloudflare.com/api/resources/zones/methods/get/) |
+| New Relic | Enter account IDs, choose US or EU, and use a NerdGraph user key whose account permissions allow reading data. The connector queries one hour of APM transaction count, error percentage, and average duration. [NerdGraph NRQL](https://docs.newrelic.com/docs/apis/nerdgraph/examples/nerdgraph-nrql-tutorial/) |
+
 ## Provision a VM
 
 Sign in to your cloud CLI and choose the public DNS hostname you will use. The deploy command uses the current checkout's commit, or the exact 40-character Git commit in `OPENBORG_REF`. The commit must be published in the OpenBorg repository.

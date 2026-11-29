@@ -97,9 +97,9 @@ First-class integrations use provider APIs through typed, provider-specific oper
 | Integration | Initial operations |
 | --- | --- |
 | GitHub | The GitHub App connector reads selected repository metadata, open issues and open pull requests. Repository selection and agent grants are enforced on every call. Issue, comment and pull request writes are planned with separate grants. [GitHub App permissions](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app) |
-| DigitalOcean | List scoped Droplets and retrieve Monitoring metrics. Cloud provisioning uses the operator's CLI identity separately. [Monitoring API](https://docs.digitalocean.com/products/monitoring/reference/api/) |
-| Cloudflare | Read selected zone data and traffic analytics with a zone-scoped token. [API tokens](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) · [Analytics API](https://developers.cloudflare.com/analytics/graphql-api/) |
-| New Relic | Run bounded NRQL queries against selected accounts via NerdGraph. [NerdGraph NRQL](https://docs.newrelic.com/docs/apis/nerdgraph/examples/nerdgraph-nrql-tutorial/) |
+| DigitalOcean | Read metadata and CPU counters for selected Droplets. Cloud provisioning uses the operator's CLI identity separately. [Monitoring API](https://docs.digitalocean.com/products/monitoring/reference/api/) |
+| Cloudflare | Read metadata for selected zones with a zone-scoped token. Traffic analytics are planned. [API tokens](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) · [Analytics API](https://developers.cloudflare.com/analytics/graphql-api/) |
+| New Relic | Run a fixed, last-hour APM query against selected accounts via NerdGraph. [NerdGraph NRQL](https://docs.newrelic.com/docs/apis/nerdgraph/examples/nerdgraph-nrql-tutorial/) |
 | Google Analytics | Read GA4 reports for selected properties. [Analytics Data API](https://developers.google.com/analytics/devguides/reporting/data/v1/basics) |
 | Google AdSense | Read account and earnings reports. [AdSense Management API](https://developers.google.com/adsense/management/reference/rest/) |
 | Google Search Console | Read Search Analytics and inspect URLs for granted properties. [Search Console API](https://developers.google.com/webmaster-tools/v1/api_reference_index) |

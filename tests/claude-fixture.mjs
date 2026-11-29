@@ -18,10 +18,16 @@ createServer(async (request, response) => {
   const promptIndex = messages.findLastIndex(message => message.role === 'user' && typeof message.content === 'string')
   const priorAssistantTurns = messages.slice(promptIndex + 1).filter(message => message.role === 'assistant').length
   const profileCheck = messages[promptIndex]?.content === 'Report the browser profile ID.'
+  const monitoring = /^Check denied monitoring access for ([0-9a-f-]{36})\.$/.exec(messages[promptIndex]?.content)
   let block
   if (messages[promptIndex]?.content === 'Check whether GitHub is available.') {
     if (/BEGIN (?:RSA )?PRIVATE KEY/.test(JSON.stringify(payload))) return response.writeHead(422).end()
     block = { type: 'text', text: tools.some(tool => tool.name === 'github') ? 'GitHub is available.' : 'GitHub is unavailable.' }
+  } else if (monitoring) {
+    if (JSON.stringify(payload).includes('cloud-token-smoke-secret')) return response.writeHead(422).end()
+    if (!tools.some(tool => tool.name === 'digitalocean')) block = { type: 'text', text: 'DigitalOcean is unavailable.' }
+    else if (!priorAssistantTurns) block = call('toolu_droplet', 'digitalocean', { connection: monitoring[1], resource: '9999', operation: 'droplet' })
+    else block = { type: 'text', text: last[0].content[0].text }
   } else if (!priorAssistantTurns) {
     block = call('toolu_web', 'web', { url: 'http://openborg.test/' })
   } else if (profileCheck) {

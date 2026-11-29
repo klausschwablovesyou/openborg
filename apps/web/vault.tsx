@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { cloudServices, isCloudKind } from '../control/cloud-kinds.ts'
 
 const labels = {
   github_app: 'GitHub App',
   slack_bot: 'Slack bot',
+  digitalocean: cloudServices.digitalocean.name,
+  cloudflare: cloudServices.cloudflare.name,
+  new_relic: cloudServices.new_relic.name,
   api_key: 'API key',
   website_login: 'Website login',
   ssh_key: 'SSH key',
@@ -15,7 +19,7 @@ type Agent = { id: string; name: string }
 type Vault = {
   enabled: boolean
   credentials: {
-    id: string; name: string; kind: Kind; metadata: { repositories?: string[]; channels?: string[]; source?: 'vault' | 'doppler' }; revoked_at: string | null; grants: string[]
+    id: string; name: string; kind: Kind; metadata: { repositories?: string[]; channels?: string[]; resources?: string[]; source?: 'vault' | 'doppler' }; revoked_at: string | null; grants: string[]
   }[]
   audit: { id: string; name: string; action: string; detail: string; agent: string; created_at: string }[]
 }
@@ -31,6 +35,7 @@ export function Vault({ agents, close, request }: {
   const [verified, setVerified] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const cloud = isCloudKind(kind) ? cloudServices[kind] : undefined
   const refresh = async () => setVault(await request<Vault>('/vault'))
   useEffect(() => {
     dialog.current?.showModal()
@@ -62,6 +67,11 @@ export function Vault({ agents, close, request }: {
         channels: get('channels').split(/[\s,]+/).filter(Boolean), notifications: form.has('notifications'),
         ...(doppler ? { doppler } : { token: get('botToken') }),
       },
+    } : cloud ? {
+      cloud: {
+        resources: get('resources').split(/[\s,]+/).filter(Boolean), region: get('region') || 'US',
+        ...(doppler ? { doppler } : { token: get('cloudToken') }),
+      },
     } : { value: get('value') }
     void update(async () => {
       await request('/vault', { name: get('name'), kind, ...data })
@@ -75,7 +85,7 @@ export function Vault({ agents, close, request }: {
       {error && <p role="alert" className="error">{error}</p>}
       {verified && <p role="status">{verified}</p>}
       {vault ? !vault.enabled ? <p>Set the vault key on your server to enable encrypted credentials.</p> : <>
-        <p>Grant agents access to selected GitHub repositories or Slack channels. Store credentials here or resolve them from Doppler when needed.</p>
+        <p>Grant agents access to selected resources. Store supported credentials here or resolve them from Doppler when needed.</p>
         {!adding && <div><button className="primary" onClick={() => setAdding(true)}>Add credential</button></div>}
         {adding && <form className="vault-form" onSubmit={add}>
           <label>Name<input name="name" maxLength={80} placeholder="Work GitHub" required /></label>
@@ -91,7 +101,9 @@ export function Vault({ agents, close, request }: {
             <label>Channel IDs<textarea name="channels" placeholder="C0123456789" rows={2} required /></label>
             <label className="checkbox-label"><input type="checkbox" name="notifications" />Allow automation notifications</label>
           </>}
-          {kind === 'github_app' || kind === 'slack_bot' ? <>
+          {cloud && <label>{cloud.resource}<textarea name="resources" placeholder={cloud.example} rows={2} required /></label>}
+          {kind === 'new_relic' && <label>Region<select name="region"><option value="US">US</option><option value="EU">EU</option></select></label>}
+          {kind === 'github_app' || kind === 'slack_bot' || cloud ? <>
             <label>Secret source<select value={source} onChange={event => setSource(event.target.value as 'vault' | 'doppler')}>
               <option value="vault">OpenBorg Vault</option><option value="doppler">Doppler</option>
             </select></label>
@@ -102,7 +114,8 @@ export function Vault({ agents, close, request }: {
               <label>Read-only service token<input type="password" name="dopplerToken" autoComplete="off" maxLength={306} required /></label>
             </> : kind === 'github_app'
               ? <label>App private key<textarea name="privateKey" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>
-              : <label>Slack bot token<input type="password" name="botToken" autoComplete="off" maxLength={404} required /></label>}
+              : kind === 'slack_bot' ? <label>Slack bot token<input type="password" name="botToken" autoComplete="off" maxLength={404} required /></label>
+              : <label>API token<input type="password" name="cloudToken" autoComplete="off" maxLength={500} required /></label>}
           </> : <label>Secret value<textarea name="value" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>}
           <div className="actions"><button type="button" onClick={() => setAdding(false)}>Cancel</button><button className="primary" disabled={busy}>Save credential</button></div>
         </form>}
@@ -116,7 +129,8 @@ export function Vault({ agents, close, request }: {
           </div>
           {item.metadata.repositories?.length ? <p>{item.metadata.repositories.join(', ')}</p> : null}
           {item.metadata.channels?.length ? <p>{item.metadata.channels.join(', ')}</p> : null}
-          {item.kind === 'github_app' && !item.revoked_at && <div><button disabled={busy} onClick={() => {
+          {item.metadata.resources?.length ? <p>{item.metadata.resources.join(', ')}</p> : null}
+          {(item.kind === 'github_app' || isCloudKind(item.kind)) && !item.revoked_at && <div><button disabled={busy} onClick={() => {
             setVerified('')
             void update(async () => {
               await request('/vault/' + item.id + '/test', {})

@@ -182,6 +182,19 @@ assert.equal((await runPrompt(base, githubPrompt)).output, 'GitHub is available.
 await call(credentialPath + '/revoke', {})
 assert.equal((await runPrompt(base, githubPrompt)).output, 'GitHub is unavailable.')
 await call(credentialPath + '/grants', { agent: agent.id, allow: true }, { status: 404 })
+const monitoring = await call('/api/vault', {
+  name: 'Smoke Monitoring', kind: 'digitalocean', cloud: { resources: ['1234'], token: 'cloud-token-smoke-secret' },
+}, { status: 201 })
+const cloudPath = '/api/vault/' + monitoring.id
+const cloudPrompt = 'Check denied monitoring access for ' + monitoring.id + '.'
+assert.equal((await runPrompt(base, cloudPrompt)).output, 'DigitalOcean is unavailable.')
+await call(cloudPath + '/grants', { agent: agent.id, allow: true })
+assert.equal((await runPrompt(base, cloudPrompt)).output, 'Connection, resource, or operation unavailable')
+await call(cloudPath + '/revoke', {})
+assert.equal((await runPrompt(base, cloudPrompt)).output, 'DigitalOcean is unavailable.')
+const cloudVault = await call('/api/vault')
+assert.doesNotMatch(JSON.stringify(cloudVault), /cloud-token-smoke-secret/)
+assert.ok(cloudVault.audit.some(event => event.name === 'Smoke Monitoring' && event.action === 'denied'))
 const history = (await call('/api/vault')).audit.filter(event => event.name === 'Smoke GitHub')
 assert.deepEqual(history.map(event => event.action), ['revoked', 'granted', 'created'])
 

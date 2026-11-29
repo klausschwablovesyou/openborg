@@ -8,7 +8,8 @@ import { runCompatible, runOpenAI, runXAI } from './openai.ts'
 import type { ToolResult } from './model-tools.ts'
 import { summarizeUsage } from './usage.ts'
 import { providerNames, providerSettings, type Provider } from './providers.ts'
-import { githubConnections, slackConnections, useGitHub, useSlack } from './vault.ts'
+import { cloudConnections, githubConnections, slackConnections, useCloud, useGitHub, useSlack } from './vault.ts'
+import { isCloudKind } from './cloud-kinds.ts'
 import { scheduleDue } from './automations.ts'
 import { deliverNotification } from './notifications.ts'
 import { db, migrate } from './db.ts'
@@ -70,6 +71,7 @@ async function execute(run: Run) {
     await runModel[run.provider]({
       model: run.model, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
       slackConnections: await slackConnections(run.agent_id),
+      cloudConnections: await cloudConnections(run.agent_id),
       history: [...history.rows.reverse().flatMap(record => [
         { role: 'user' as const, content: record.prompt },
         { role: 'assistant' as const, content: record.output || '(No response)' },
@@ -94,6 +96,7 @@ async function execute(run: Run) {
         await db.query('UPDATE runs SET activity = array_append(activity, $2) WHERE id = $1', [run.id, name])
         if (name === 'github') return useGitHub(run.agent_id, input, signal)
         if (name === 'slack_history') return useSlack(run.agent_id, input, signal)
+        if (isCloudKind(name)) return useCloud(name, run.agent_id, input, signal)
         try {
           const result = await runtime<ToolResult>(base + '/tools/' + key, 'POST', { ...input, name })
           signal.throwIfAborted()
