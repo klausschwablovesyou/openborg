@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.21.0
+
+- Added an exact hostname allowlist for worker HTTP and HTTPS egress.
+- Added an XFS project quota command for the two persistent volumes of an agent.
+- Added filesystem quota tests and Docker network probes for agent-to-agent and agent-to-control-plane isolation.
+
 ## 0.20.0
 
 - Added dispatcher crash recovery that fences orphaned desktop work before accepting new runs.

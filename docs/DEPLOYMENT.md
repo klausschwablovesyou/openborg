@@ -55,6 +55,12 @@ path "secret/data/openborg/cloudflare" {
 
 When rotating the OpenBao service token, update `.env` and recreate the API and dispatcher. Rotate referenced provider values at the secret store. OpenBorg reads their current values on the next allowed connector call.
 
+## Network and storage limits
+
+Set `OPENBORG_EGRESS_HOSTS` to comma-separated hostnames such as `example.com,assets.example.com` and recreate the egress service with `docker compose up -d egress`. The policy applies to all agent browsers and shell tools that use the proxy. List each required host, including login redirects and asset hosts. The default allows public HTTP and HTTPS. Private addresses remain blocked in either mode. The proxy checks the requested CONNECT hostname and its resolved IP without inspecting the TLS traffic inside the tunnel.
+
+On Linux Docker hosts with Docker's volume storage already on an XFS filesystem mounted with `prjquota`, install `xfsprogs` and apply a limit to each agent. Copy its UUID from the agent API, stop all agent computers, then stop the API, dispatcher, and runtime while keeping the database running. Run `sudo bin/openborg set-quota AGENT_UUID 455001 8` with a unique project ID reserved for that agent. This limits its browser home and workspace to 8 GiB combined, with an inode cap. It works on existing local volumes and can create the two named volumes before the agent first starts. Restart the stack with the same Compose overlays. After restoring on another host, apply quotas to restored volumes before starting agents. Local Docker installations can use ordinary named volumes. [XFS project quotas](https://manpages.debian.org/bookworm/xfsprogs/xfs_quota.8.en.html)
+
 ## Review interrupted work
 
 After a dispatcher crash, OpenBorg stops computers for orphaned runs, keeps their volumes, and retries eligible scheduled runs that never contacted a model. Open **Automations** or the agent conversation for a **Needs review** result. Check the workspace or destination before choosing **Mark reviewed**. Acknowledgment clears the automation hold and lets future due occurrences run under their existing schedule. To repeat an action, first verify what already happened, then start a new run. A Slack request with a lost receipt may already have reached the channel.

@@ -102,6 +102,23 @@ await until(async () => (await call(secondPath + '/computer')).status === 'runni
 const secondProfile = (await runPrompt(secondPath, profilePrompt)).output
 assert.match(secondProfile, /^Browser profile [0-9a-f-]{36}$/)
 assert.notEqual(secondProfile, profile, 'Two agents must not share a Chromium session')
+if (process.env.OPENBORG_TEST_RECOVERY === '1') {
+  const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 12000 }).trim()
+  const ipOf = name => docker('inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', name)
+  const firstGuest = 'openborg-agent-' + agent.id
+  const secondGuest = 'openborg-agent-' + second.id
+  const apiContainer = docker('compose', 'ps', '-q', 'api')
+  const direct = (guest, url) => docker('exec', guest, 'curl', '--noproxy', '*', '--max-time', '2', '-fsS', url)
+  docker('exec', '-d', secondGuest, 'node', '-e',
+    "require('node:http').createServer((_,r)=>r.end('second guest')).listen(18080,'0.0.0.0'); setTimeout(()=>process.exit(),20000)")
+  await until(() => {
+    try { return direct(secondGuest, 'http://127.0.0.1:18080') === 'second guest' } catch { return false }
+  }, 'second agent fixture listener', 6000)
+  const connectionBlocked = error => [7, 28].includes(error.status)
+  assert.throws(() => direct(firstGuest, 'http://' + ipOf(secondGuest) + ':18080'), connectionBlocked)
+  assert.throws(() => direct(firstGuest, 'http://' + ipOf(apiContainer) + ':4080/health'), connectionBlocked)
+}
+
 const upload = { name: 'lease-check.bin', data: Buffer.from([0, 65, 0xff, 10]).toString('base64') }
 await call(base + '/files', upload, { status: 201 })
 await call(base + '/files', upload, { status: 409 })

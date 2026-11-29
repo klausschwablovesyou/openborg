@@ -14,14 +14,29 @@ export function publicAddress(address: string) {
   return ip.range() === 'unicast' && !blocked
 }
 
-async function destination(raw: string, protocol: string) {
+const hostname = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/
+const normalizeHost = (value: string) => value.toLowerCase().replace(/\.$/, '')
+
+export function egressHosts(value: string) {
+  if (!value.trim()) return new Set<string>()
+  const hosts = value.split(',').map(host => normalizeHost(host.trim()))
+  if (hosts.some(host => host.length > 253 || !hostname.test(host))) {
+    throw new Error('OPENBORG_EGRESS_HOSTS must be a comma-separated list of exact hostnames')
+  }
+  return new Set(hosts)
+}
+
+const resolveAll = (host: string) => lookup(host, { all: true })
+
+export async function destination(raw: string, protocol: string, allowed: ReadonlySet<string>, resolve = resolveAll) {
   const url = new URL(raw)
   if (url.protocol !== protocol || url.username || url.password ||
       (url.port && url.port !== (protocol === 'https:' ? '443' : '80'))) {
     throw new Error('Unsupported web destination')
   }
-  const host = url.hostname.replace(/^\[|\]$/g, '')
-  const addresses = await lookup(host, { all: true })
+  const host = normalizeHost(url.hostname.replace(/^\[|\]$/g, ''))
+  if (allowed.size && !allowed.has(host)) throw new Error('Destination is outside the host allowlist')
+  const addresses = await resolve(host)
   if (!addresses.length || addresses.some(({ address }) => !publicAddress(address))) {
     throw new Error('Private destinations are denied')
   }
@@ -29,9 +44,10 @@ async function destination(raw: string, protocol: string) {
 }
 
 if (process.argv[1]?.endsWith('/egress.ts')) {
+  const allowed = egressHosts(process.env.OPENBORG_EGRESS_HOSTS ?? '')
   const server = createServer(async (req, res) => {
     try {
-      const { url, address } = await destination(req.url ?? '', 'http:')
+      const { url, address } = await destination(req.url ?? '', 'http:', allowed)
       const headers: OutgoingHttpHeaders = { ...req.headers, host: url.host }
       delete headers['proxy-authorization']
       delete headers['proxy-connection']
@@ -58,7 +74,7 @@ if (process.argv[1]?.endsWith('/egress.ts')) {
     try {
       const authority = req.url ?? ''
       if (!/^(?:[a-z0-9.-]+|\[[0-9a-f:]+\]):443$/i.test(authority)) throw new Error()
-      const { address } = await destination('https://' + authority, 'https:')
+      const { address } = await destination('https://' + authority, 'https:', allowed)
       if (socket.destroyed) return
       const upstream = connect(443, address)
       socket.pause()

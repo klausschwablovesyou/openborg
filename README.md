@@ -111,7 +111,7 @@ On an existing server, start with the same Compose stack. Set `OPENBORG_ORIGIN` 
 | Cloudflare Tunnel | Route your tunnel’s public hostname to `http://api:4080` and set `CLOUDFLARE_TUNNEL_TOKEN`. Run `docker compose -f docker-compose.yml -f infrastructure/deployment/compose.cloudflare.yml up -d --build`. [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) |
 | Private Tailscale Serve | Enable MagicDNS and HTTPS certificates, then use the node’s `.ts.net` address as the origin. Set `TAILSCALE_AUTH_KEY` for unattended enrollment or follow the sign-in URL in the service logs. Run `docker compose -f docker-compose.yml -f infrastructure/deployment/compose.tailscale.yml up -d --build`. [Tailscale Docker setup](https://tailscale.com/docs/features/containers/docker/docker-params) |
 
-OpenBorg currently targets a trusted, single owner. The agent has broad access to its own desktop and shell. Use accounts and data you can entrust to it, and use private takeover when entering website passwords. OpenBorg’s passkeys secure app sign-in. Website passkeys on your local device stay on that device. [Security model](docs/SECURITY.md)
+OpenBorg currently targets a trusted, single owner. Linux deployments can cap each agent’s browser and workspace storage and restrict outbound traffic to a list of hostnames. [Network and storage setup](docs/DEPLOYMENT.md#network-and-storage-limits) The agent has broad access to its own desktop and shell. Use accounts and data you can entrust to it, and use private takeover when entering website passwords. OpenBorg’s passkeys secure app sign-in. Website passkeys on your local device stay on that device. [Security model](docs/SECURITY.md)
 
 ## Roadmap
 

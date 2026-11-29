@@ -30,6 +30,8 @@ services:
       restart: unless-stopped
     container_name: openborg-egress
     command: ["node", "apps/runtime-manager/egress.ts"]
+    environment:
+      OPENBORG_EGRESS_HOSTS: ${OPENBORG_EGRESS_HOSTS:-}
     networks: [outbound]
 
   runtime:
