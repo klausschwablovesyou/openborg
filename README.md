@@ -18,6 +18,8 @@
 
 **Run two agents side by side, each signed in to the same site with a different account.** Each agent gets a dedicated Linux container with its own desktop, network, terminal, workspace, and Chromium data. Cookies and local storage stay with that agent. Within one agent, switch between named Chromium profiles to keep work and personal logins separate. CI verifies that browser sessions survive restarts and stay isolated across agents and named profiles. [Security model](docs/SECURITY.md)
 
+Grok Bot’s current documentation describes one cloud computer per user, with browser sessions and files shared by the user’s Bots. [Grok Bot computer and apps](https://docs.x.ai/grok-bot/computer-and-apps)
+
 ## Give your AI a computer
 
 Ask your agent to research a site and save a report. Follow along in the live desktop, take the keyboard for a sign-in, and hand it back when you’re ready. Close your browser and return later to the same conversation, browser profile, and files.
