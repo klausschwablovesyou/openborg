@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.0
+
+- Added per-agent Anthropic and OpenAI model selection, including eligible GPT and Codex API models.
+- Added Profile → Billing with token totals, per-agent and per-run usage, filters, and standard-rate cost estimates.
+- Added GitHub to the first-class connector roadmap.
+
 - Close Chromium gracefully on agent stop and restart so pending browser-session writes can flush.
 - Added real workspace, desktop takeover, and terminal screenshots to the README.
 - Added Chromium end-to-end coverage for passkey sign-in and replay rejection, live desktop takeover, terminal commands, and workspace isolation in CI. The Compose smoke test now verifies Chromium session persistence and isolation.

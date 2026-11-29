@@ -8,8 +8,10 @@ import {
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import './style.css'
+import { Billing } from './billing.tsx'
 
-type Agent = { id: string; name: string; model: string; resolution: string }
+type Provider = 'anthropic' | 'openai'
+type Agent = { id: string; name: string; provider: Provider; model: string; resolution: string }
 type Run = { id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean }
 type Computer = { status: 'stopped' | 'starting' | 'running'; ownerControl: boolean }
 type Lease = { key: string; until: number }
@@ -51,7 +53,7 @@ function Desktop({ agent, lease }: { agent: Agent; lease?: Lease }) {
       rfb.removeEventListener('disconnect', closed)
       rfb.disconnect()
     }
-  }, [agent, lease, attempt])
+  }, [agent.id, lease, attempt])
   return <div className="screen">
     <div className="rfb" ref={screen} aria-label={lease ? 'Controllable Linux desktop' : 'Read-only Linux desktop'} />
     {connection && <div className="screen-message">
@@ -80,7 +82,7 @@ function Shell({ agent, lease }: { agent: Agent; lease: Lease }) {
       input.dispose()
       terminal.dispose()
     }
-  }, [agent, lease])
+  }, [agent.id, lease])
   return <div className="terminal" ref={container} aria-label="Agent terminal" />
 }
 
@@ -129,6 +131,44 @@ function ManagePasskeys({ close }: { close: () => void }) {
   </dialog>
 }
 
+function ModelFields({ agent }: { agent?: Agent }) {
+  const [provider, setProvider] = useState<Provider>(agent?.provider ?? 'anthropic')
+  const [model, setModel] = useState(agent?.model ?? '')
+  return <>
+    <label>Provider<select name="provider" value={provider} onChange={event => {
+      setProvider(event.target.value as Provider)
+      setModel('')
+    }}><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option></select></label>
+    <label>Model ID<input name="model" value={model} onChange={event => setModel(event.target.value)} placeholder="Server default" maxLength={100} /></label>
+  </>
+}
+
+function EditModel({ agent, close, saved }: { agent: Agent; close: () => void; saved: (agent: Agent) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  useEffect(() => { dialog.current?.showModal() }, [])
+  return <dialog ref={dialog} onCancel={close} aria-labelledby="model-title">
+    <form className="create-form" onSubmit={async event => {
+      event.preventDefault()
+      setPending(true)
+      setError('')
+      try {
+        saved(await api<Agent>('/agents/' + agent.id + '/model', Object.fromEntries(new FormData(event.currentTarget))))
+      } catch (failure) {
+        setError((failure as Error).message)
+      } finally {
+        setPending(false)
+      }
+    }}>
+      <h2 id="model-title">Agent model</h2>
+      <ModelFields agent={agent} />
+      {error && <p role="alert" className="error">{error}</p>}
+      <div className="actions"><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={pending}>Save model</button></div>
+    </form>
+  </dialog>
+}
+
 function CreateAgent({ close, create }: { close: () => void; create: (agent: Agent) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [error, setError] = useState('')
@@ -149,7 +189,7 @@ function CreateAgent({ close, create }: { close: () => void; create: (agent: Age
       <h2 id="create-title">Create an agent</h2>
       <label>Name<input name="name" placeholder="Researcher" required maxLength={80} autoFocus /></label>
       <label>Instructions<textarea name="instructions" rows={4} placeholder="What should this agent do?" maxLength={4000} /></label>
-      <label>Claude model<input name="model" placeholder="Server default" maxLength={100} /></label>
+      <ModelFields />
       <label>Desktop resolution<select name="resolution"><option>1280x800</option><option>1600x900</option><option>1920x1080</option></select></label>
       {error && <p role="alert" className="error">{error}</p>}
       <div className="actions"><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={saving}>{saving ? 'Creating…' : 'Create agent'}</button></div>
@@ -157,7 +197,8 @@ function CreateAgent({ close, create }: { close: () => void; create: (agent: Age
   </dialog>
 }
 
-function Workspace({ agent }: { agent: Agent }) {
+function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent) => void }) {
+  const [editingModel, setEditingModel] = useState(false)
   const [computer, setComputer] = useState<Computer>({ status: 'stopped', ownerControl: false })
   const [runs, setRuns] = useState<Run[]>([])
   const [prompt, setPrompt] = useState('')
@@ -242,11 +283,13 @@ function Workspace({ agent }: { agent: Agent }) {
     <header className="workspace-header">
       <div><div className="breadcrumb">Agents / Workspace</div><h1>{agent.name}</h1><p>{agent.model}</p></div>
       <div className="actions">
+        <button onClick={() => setEditingModel(true)}>Model</button>
         <span className={'status ' + computer.status} role="status"><i />{computer.status}</span>
         {computer.status === 'stopped' ? <button className="primary" disabled={!!pending} onClick={() => lifecycle('start')}>Start computer</button>
           : <><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('restart')}>Restart</button><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('stop')}>Stop</button></>}
       </div>
     </header>
+    {editingModel && <EditModel agent={agent} close={() => setEditingModel(false)} saved={updated => { onUpdate(updated); setEditingModel(false) }} />}
     {error && <div className="problem" role="alert">{error}</div>}
     <div className="panes">
       <section className="panel conversation" aria-label="Conversation">
@@ -297,6 +340,7 @@ function Workspace({ agent }: { agent: Agent }) {
 function App() {
   const [agents, setAgents] = useState<Agent[]>()
   const [manageKeys, setManageKeys] = useState(false)
+  const [billing, setBilling] = useState(false)
   const [current, setCurrent] = useState('')
   const [create, setCreate] = useState(false)
   const [error, setError] = useState('')
@@ -349,18 +393,19 @@ function App() {
       <nav aria-label="Agents">{agents.map(agent => <button className={agent.id === current ? 'selected' : ''} aria-current={agent.id === current ? 'page' : undefined} key={agent.id} onClick={() => setCurrent(agent.id)}>
         <span className="avatar">{agent.name.slice(0, 2).toUpperCase()}</span>{agent.name}
       </button>)}</nav>
-      <div className="account">{browserSupportsWebAuthn() && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
+      <div className="account"><button onClick={() => setBilling(true)}>Profile</button>{browserSupportsWebAuthn() && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
       <button className="signout" onClick={async () => {
         try { await api('/logout', {}); setAgents(undefined); setError('') }
         catch (failure) { setError((failure as Error).message) }
       }}>Sign out</button></div>
     </aside>
     {error && <p className="error" role="alert">{error}</p>}
-    {agent ? <Workspace key={agent.id} agent={agent} /> : <div className="welcome">
+    {agent ? <Workspace key={agent.id} agent={agent} onUpdate={updated => setAgents(items => items?.map(item => item.id === updated.id ? updated : item))} /> : <div className="welcome">
       <img src="/brand/port-mascot.png" alt="" /><h1>Create your first agent</h1>
       <p>Give an agent its own Linux desktop, a browser, and a workspace.</p>
       <button className="primary" onClick={() => setCreate(true)}>Create agent</button>
     </div>}
+    {billing && <Billing close={() => setBilling(false)} />}
     {manageKeys && <ManagePasskeys close={() => setManageKeys(false)} />}
     {create && <CreateAgent close={() => setCreate(false)} create={agent => { setAgents(items => [...(items ?? []), agent]); setCurrent(agent.id); setCreate(false) }} />}
   </main>

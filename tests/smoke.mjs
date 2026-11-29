@@ -53,6 +53,7 @@ function websocket(path, prefix, send) {
 
 await until(() => fetch(origin + '/health').then(response => response.ok).catch(() => false), 'API')
 await call('/api/agents', undefined, { status: 401 })
+await call('/api/billing', undefined, { status: 401 })
 await call('/api/login', { password }, { status: 403, requestOrigin: 'https://untrusted.example' })
 await call('/api/login', { password })
 const agent = await call('/api/agents', { name: 'Smoke ' + Date.now() }, { status: 201 })
@@ -99,6 +100,23 @@ const secondProfile = (await runPrompt(secondPath, profilePrompt)).output
 assert.match(secondProfile, /^Browser profile [0-9a-f-]{36}$/)
 assert.notEqual(secondProfile, profile, 'Two agents must not share a Chromium session')
 
+const updated = await call(secondPath + '/model', { provider: 'openai', model: 'gpt-6.2-sol' })
+assert.equal(updated.provider, 'openai')
+const openai = await runPrompt(secondPath, 'Check the screenshot and run a shell command.')
+assert.equal(openai.output, 'OpenAI tools connected.')
+assert.deepEqual(openai.activity, ['screenshot', 'shell'])
+
+const ledger = await call('/api/billing?days=7&provider=openai&model=gpt-6.2-sol')
+assert.equal(ledger.agents[0].id, second.id)
+assert.equal(ledger.runs[0].id, openai.id)
+for (const summary of [ledger.total, ledger.agents[0], ledger.runs[0]]) {
+  assert.equal(summary.calls, 3)
+  assert.equal(summary.inputTokens, 420)
+  assert.equal(summary.outputTokens, 60)
+  assert.equal(summary.cacheRead, 120)
+  assert.equal(summary.reasoningTokens, 36)
+  assert.equal(summary.estimatedMicros, 1212)
+}
 await call(secondPath + '/computer', { action: 'stop' })
 await call(base + '/computer', { action: 'stop' })
 console.log('Passed authenticated VNC, private takeover, terminal, tool execution, and isolated browser and workspace persistence checks')

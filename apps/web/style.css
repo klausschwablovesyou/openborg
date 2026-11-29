@@ -579,3 +579,74 @@ dialog::backdrop {
     margin-top: 0;
   }
 }
+
+.billing {
+  width: min(94vw, 760px);
+  max-height: 87vh;
+  overflow-y: auto;
+}
+
+.billing-filters,
+.billing-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: .7rem;
+}
+
+.billing-totals {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+}
+
+.billing-totals > div {
+  padding: .7rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.billing-totals dt {
+  color: var(--muted);
+  font-size: .8rem;
+}
+
+.billing-totals dd {
+  margin: .2rem 0 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.billing-scroll {
+  overflow-x: auto;
+}
+
+.billing table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .85rem;
+}
+
+.billing th,
+.billing td {
+  text-align: left;
+  padding: .5rem .55rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.billing th {
+  color: var(--muted);
+}
+
+.billing summary {
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .billing-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .billing-totals {
+    grid-template-columns: 1fr;
+  }
+}

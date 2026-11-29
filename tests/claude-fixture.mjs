@@ -1,13 +1,16 @@
 import { createServer } from 'node:http'
+import { openaiFixture } from './openai-fixture.mjs'
 
 function call(id, name, input) {
   return { type: 'tool_use', id, name, input }
 }
 createServer(async (request, response) => {
-  if (request.url !== '/v1/messages') return response.writeHead(404).end()
+  if (!['/v1/messages', '/v1/responses'].includes(request.url)) return response.writeHead(404).end()
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
-  const { messages, model } = JSON.parse(Buffer.concat(chunks).toString())
+  const payload = JSON.parse(Buffer.concat(chunks).toString())
+  if (request.url === '/v1/responses') return openaiFixture(payload, response)
+  const { messages, model } = payload
   const last = messages.at(-1).content
   const promptIndex = messages.findLastIndex(message => message.role === 'user' && typeof message.content === 'string')
   const priorAssistantTurns = messages.slice(promptIndex + 1).filter(message => message.role === 'assistant').length

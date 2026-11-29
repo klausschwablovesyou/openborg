@@ -6,6 +6,8 @@ import { WebSocket, WebSocketServer } from 'ws'
 import { z } from 'zod'
 import { db, migrate } from './db.ts'
 import { passkeys } from './passkeys.ts'
+import { billing } from './billing.ts'
+import type { Provider } from './usage.ts'
 import { runtime, RuntimeError, runtimeAuthorization, runtimeWs } from './runtime.ts'
 
 const app = Fastify({ bodyLimit: 32 * 1024 })
@@ -33,9 +35,17 @@ async function session(header?: string) {
   const { rows } = await db.query('SELECT expires_at FROM owner_sessions WHERE token_hash = $1 AND expires_at > now()', [hash])
   if (rows[0]) return { hash, until: new Date(rows[0].expires_at).getTime() }
 }
+const modelSettings = {
+  provider: z.enum(['anthropic', 'openai']).default('anthropic'),
+  model: z.string().trim().max(100).regex(/^[a-zA-Z0-9_.:-]*$/).default(''),
+}
+const defaultModel = (provider: Provider) => provider === 'openai'
+  ? process.env.OPENAI_MODEL || 'gpt-6.2-sol'
+  : process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
+
 async function getAgent(value: string) {
   const id = z.uuid().parse(value)
-  const { rows } = await db.query<{ id: string; name: string; resolution: string }>('SELECT id, name, resolution FROM agents WHERE id = $1', [id])
+  const { rows } = await db.query<{ id: string; name: string; resolution: string; provider: Provider; model: string }>('SELECT id, name, resolution, provider, model FROM agents WHERE id = $1', [id])
   if (!rows[0]) throw new RuntimeError(404, 'Agent not found')
   return rows[0]
 }
@@ -81,6 +91,7 @@ async function issueSession(reply: FastifyReply) {
   return reply.header('Set-Cookie', 'openborg_session=' + bearer + cookieOptions + '; Max-Age=' + maxAge).send({ signedIn: true })
 }
 passkeys(app, publicOrigin, hashSession, issueSession)
+billing(app)
 app.post('/api/logout', async (request, reply) => {
   const hash = hashSession(request.headers.cookie)
   await db.query('DELETE FROM owner_sessions WHERE token_hash = $1', [hash])
@@ -93,21 +104,30 @@ app.get('/health', async () => {
 })
 
 app.get('/api/agents', async () => {
-  const result = await db.query('SELECT id, name, model, resolution FROM agents ORDER BY created_at')
+  const result = await db.query('SELECT id, name, provider, model, resolution FROM agents ORDER BY created_at')
   return result.rows
 })
 app.post('/api/agents', async (request, reply) => {
-  const { name, instructions, model, resolution } = z.object({
+  const { name, instructions, model, provider, resolution } = z.object({
     name: z.string().trim().min(1).max(80),
     instructions: z.string().max(4000).default(''),
-    model: z.string().trim().max(100).regex(/^[a-zA-Z0-9_.:-]*$/).default(''),
+    ...modelSettings,
     resolution: z.enum(['1280x800', '1600x900', '1920x1080']).default('1280x800'),
   }).parse(request.body)
   const result = await db.query(
-    'INSERT INTO agents (id, name, instructions, model, resolution) VALUES ($1,$2,$3,$4,$5) RETURNING id,name,model,resolution',
-    [randomUUID(), name, instructions, model || process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6', resolution],
+    'INSERT INTO agents (id, name, instructions, provider, model, resolution) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,name,provider,model,resolution',
+    [randomUUID(), name, instructions, provider, model || defaultModel(provider), resolution],
   )
   return reply.code(201).send(result.rows[0])
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/model', async request => {
+  const { id } = await getAgent(request.params.id)
+  const { provider, model } = z.object(modelSettings).parse(request.body)
+  const result = await db.query(
+    'UPDATE agents SET provider = $2, model = $3 WHERE id = $1 RETURNING id,name,provider,model,resolution',
+    [id, provider, model || defaultModel(provider)],
+  )
+  return result.rows[0]
 })
 app.get<{ Params: { id: string } }>('/api/agents/:id/computer', async request => {
   const agent = await getAgent(request.params.id)
@@ -139,14 +159,14 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
   return result.rows.reverse()
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/runs', async (request, reply) => {
-  const { id } = await getAgent(request.params.id)
+  const { id, provider, model } = await getAgent(request.params.id)
   const { prompt } = z.object({ prompt: z.string().trim().min(1).max(10000) }).parse(request.body)
   const computer = await runtime<{ status: string; ownerControl: boolean }>('/agents/' + id)
   if (computer.status !== 'running' || computer.ownerControl) throw new RuntimeError(409, 'Start the computer and release takeover before running a task')
   try {
     const run = await db.query(
-      "INSERT INTO runs (id, agent_id, prompt, status) VALUES ($1,$2,$3,'queued') RETURNING id, status",
-      [randomUUID(), id, prompt],
+      "INSERT INTO runs (id, agent_id, prompt, status, provider, model) VALUES ($1,$2,$3,'queued',$4,$5) RETURNING id, status",
+      [randomUUID(), id, prompt, provider, model],
     )
     return reply.code(201).send(run.rows[0])
   } catch (error) {

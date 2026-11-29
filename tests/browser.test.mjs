@@ -45,6 +45,14 @@ test('the owner can sign in with a passkey and operate two isolated agent comput
   await page.getByText(keyLabel, { exact: true }).locator('..').getByRole('button', { name: 'Remove' }).click()
   await page.getByText(keyLabel, { exact: true }).waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'Profile', exact: true }).click()
+  await page.getByRole('heading', { name: 'Billing', exact: true }).waitFor()
+  await page.getByText('Estimated cost', { exact: true }).first().waitFor()
+  const filters = page.getByRole('form', { name: 'Billing filters' })
+  await filters.getByLabel('Model', { exact: true }).fill('no-such-model')
+  await filters.getByRole('button', { name: 'Apply' }).click()
+  await page.getByText('No model calls in this period.').waitFor()
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
 
   const agents = page.getByRole('navigation', { name: 'Agents' })
   async function boot(name) {
@@ -84,6 +92,11 @@ test('the owner can sign in with a passkey and operate two isolated agent comput
 
   await terminal('printf "this belongs to agent A\\n" > /workspace/isolation-check.txt && cat /workspace/isolation-check.txt', 'this belongs to agent A')
   await boot(second)
+  await page.getByRole('button', { name: 'Model', exact: true }).click()
+  const model = page.getByRole('dialog', { name: 'Agent model' })
+  await model.getByLabel('Provider', { exact: true }).selectOption('openai')
+  await model.getByRole('button', { name: 'Save model' }).click()
+  await page.getByText('gpt-6.2-sol', { exact: true }).waitFor()
   await terminal('if test -e /workspace/isolation-check.txt; then echo shared; else echo isolated; fi', 'isolated')
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
   await page.getByText('Computer is offline').waitFor()

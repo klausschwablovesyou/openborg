@@ -1,10 +1,14 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import Anthropic from '@anthropic-ai/sdk'
-import { runClaude, type ToolResult } from './claude.ts'
+import OpenAI from 'openai'
+import { runClaude } from './claude.ts'
+import { runOpenAI } from './openai.ts'
+import type { ToolResult } from './model-tools.ts'
+import { summarizeUsage, type Provider } from './usage.ts'
 import { db, migrate } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 
-type Run = { id: string; agent_id: string; prompt: string; model: string; instructions: string }
+type Run = { id: string; agent_id: string; prompt: string; provider: Provider; model: string; instructions: string }
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
 const concurrency = 2
@@ -34,20 +38,36 @@ async function execute(run: Run) {
     }
   }, 500)
   try {
-    if (!process.env.ANTHROPIC_API_KEY) throw new Error('Set ANTHROPIC_API_KEY in the server environment to run Claude')
+    const providerKey = run.provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY'
+    if (!process.env[providerKey]) throw new Error('Set ' + providerKey + ' in the server environment to run this model')
     const lease = await runtime<{ key: string }>(base + '/lease', 'POST', { mode: 'run' })
     key = lease.key
     const history = await db.query<{ prompt: string; output: string }>(`
       SELECT prompt, output FROM runs WHERE agent_id = $1 AND status = 'completed'
       ORDER BY created_at DESC LIMIT 8
     `, [run.agent_id])
-    await runClaude({
+    const runModel = run.provider === 'openai' ? runOpenAI : runClaude
+    await runModel({
       model: run.model, instructions: run.instructions, signal,
       history: [...history.rows.reverse().flatMap(record => [
         { role: 'user' as const, content: record.prompt },
         { role: 'assistant' as const, content: record.output || '(No response)' },
       ]), { role: 'user', content: run.prompt }],
       output: delta => { output += delta },
+      beginCall: async round => {
+        await db.query('INSERT INTO model_calls (run_id, round, provider, model) VALUES ($1,$2,$3,$4)', [
+          run.id, round, run.provider, run.model,
+        ])
+      },
+      reportUsage: async (round, usage) => {
+        const record = summarizeUsage(run.provider, usage)
+        await db.query(`
+          UPDATE model_calls SET model = $3, input_tokens = $4, output_tokens = $5,
+            cache_read_tokens = $6, cache_write_tokens = $7, reasoning_tokens = $8, estimated_micros = $9, rate = $10
+          WHERE run_id = $1 AND round = $2 AND input_tokens IS NULL
+        `, [run.id, round, usage.model, record.inputTokens, record.outputTokens, record.cacheRead,
+          record.cacheWrite, record.reasoningTokens, record.estimatedMicros, record.rate])
+      },
       tool: async (name, input) => {
         signal.throwIfAborted()
         await db.query('UPDATE runs SET activity = array_append(activity, $2) WHERE id = $1', [run.id, name])
@@ -71,9 +91,9 @@ async function execute(run: Run) {
     } else {
       status = 'failed'
       error = signal.aborted ? 'The task timed out'
-        : failure instanceof Anthropic.APIError ? 'Claude API request failed' + (failure.status ? ' (HTTP ' + failure.status + ')' : '')
+        : failure instanceof Anthropic.APIError || failure instanceof OpenAI.APIError ? (run.provider === 'openai' ? 'OpenAI' : 'Claude') + ' API request failed' + (failure.status ? ' (HTTP ' + failure.status + ')' : '')
         : failure instanceof RuntimeError ? failure.message
-        : failure instanceof Error && /^(Set ANTHROPIC|Claude reached)/.test(failure.message) ? failure.message
+        : failure instanceof Error && /^(Set (ANTHROPIC|OPENAI)|Claude reached|OpenAI (reached|did not complete))/.test(failure.message) ? failure.message
         : 'The task could not complete'
     }
   } finally {
@@ -108,7 +128,8 @@ try {
           ), claimed AS (
             UPDATE runs SET status = 'running' FROM next WHERE runs.id = next.id RETURNING runs.*
           )
-          SELECT claimed.id, claimed.agent_id, claimed.prompt, agents.model, agents.instructions
+          SELECT claimed.id, claimed.agent_id, claimed.prompt, COALESCE(claimed.provider, agents.provider) AS provider,
+            COALESCE(claimed.model, agents.model) AS model, agents.instructions
           FROM claimed JOIN agents ON agents.id = claimed.agent_id
         `)
         const run = next.rows[0]

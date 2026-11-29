@@ -13,6 +13,8 @@ export async function migrate() {
         id uuid PRIMARY KEY, name text NOT NULL, instructions text NOT NULL,
         model text NOT NULL, resolution text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
       );
+      ALTER TABLE agents ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'anthropic'
+        CHECK (provider IN ('anthropic', 'openai'));
       CREATE TABLE IF NOT EXISTS runs (
         id uuid PRIMARY KEY, agent_id uuid NOT NULL REFERENCES agents(id), prompt text NOT NULL,
         output text NOT NULL DEFAULT '', activity text[] NOT NULL DEFAULT '{}',
@@ -20,6 +22,16 @@ export async function migrate() {
         cancel_requested boolean NOT NULL DEFAULT false, error text,
         created_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz
       );
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS provider text CHECK (provider IN ('anthropic', 'openai'));
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS model text;
+      CREATE TABLE IF NOT EXISTS model_calls (
+        run_id uuid NOT NULL REFERENCES runs(id), round int NOT NULL,
+        provider text NOT NULL CHECK (provider IN ('anthropic', 'openai')), model text NOT NULL,
+        input_tokens bigint, output_tokens bigint, cache_read_tokens bigint, cache_write_tokens bigint,
+        reasoning_tokens bigint, estimated_micros bigint, rate jsonb,
+        created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (run_id, round)
+      );
+      CREATE INDEX IF NOT EXISTS model_calls_created_at ON model_calls (created_at);
       CREATE INDEX IF NOT EXISTS runs_agent_history ON runs (agent_id, created_at DESC);
       CREATE UNIQUE INDEX IF NOT EXISTS runs_agent_active ON runs (agent_id) WHERE status IN ('queued','running');
       CREATE TABLE IF NOT EXISTS owner_sessions (

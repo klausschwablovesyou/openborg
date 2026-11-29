@@ -9,10 +9,13 @@ services:
     command: ["node", "/fixture.mjs"]
     volumes:
       - ./tests/claude-fixture.mjs:/fixture.mjs:ro
+      - ./tests/openai-fixture.mjs:/openai-fixture.mjs:ro
   dispatcher:
     environment:
       ANTHROPIC_API_KEY: test-only
       ANTHROPIC_BASE_URL: http://claude-fixture:8080
+      OPENAI_API_KEY: test-only
+      OPENAI_BASE_URL: http://claude-fixture:8080/v1
     depends_on:
       claude-fixture:
         condition: service_started

@@ -21,8 +21,8 @@ The first vertical slice is available through Docker Compose. The checklist belo
 ## 3. Multiple agents, profiles, and vault
 
 1. Add concurrent agents, per-agent settings and permissions, persisted memory, independent profiles and filesystem access with upload/download. Add named profiles, task and schedule profile bindings, and safe profile switching.
-2. Add OpenAI and then xAI, Gemini and OpenAI-compatible adapters. Exercise distinct providers concurrently against two worker computers.
-3. Add the usage meter under Profile → Billing. Record provider-reported tokens per call and show per-agent and installation totals with date and model filters, run detail, and estimated costs based on versioned provider rates. Test aggregation, cache categories, cancellation, and retry accounting.
+2. OpenAI and Anthropic adapters are implemented. Add xAI, Gemini and OpenAI-compatible adapters. Exercise distinct providers concurrently against two worker computers.
+3. Profile → Billing records provider-reported tokens per call and shows per-agent and installation totals, filters, run detail, and estimated costs. Extend cancellation and retry accounting tests as durable retries are added.
 4. Implement encrypted storage, grants, revocation, and audit trails. Ship brokered provider API keys and scoped website use first. Extend the vault to SSH keys, environment variables, OAuth credentials and secure notes with the appropriate access rules. Share records through scoped grants. Add Doppler references with connect, test, use, rotation, and revocation flows.
 
 **Acceptance:** Two live agents using different model providers have distinct browser state and workspaces, even against the same origin. Switching named profiles within an agent preserves both sessions. Changing or revoking a grant affects the next request. An injected web instruction cannot grant access to credentials or another agent's browser.
@@ -32,7 +32,7 @@ The first vertical slice is available through Docker Compose. The checklist belo
 1. Add manual, cron, one-time, and signed webhook triggers. Persist schedules and use a unique occurrence key, time zone, and explicit missed-run policy.
 2. Implement retries, dispatch leases, failure history, conditions, pause/resume, cancellation, and an outbox for notifications.
 3. Verify recovery from API, dispatcher, and database interruptions. Surface unknown side effects to the operator and require an explicit retry for ambiguous actions.
-4. Ship the initial operations for the [first-class connectors](ARCHITECTURE.md#vault-connectors-and-mcp), starting with the monitoring/reporting and Workspace read paths. Add Slack notifications and approved email, spreadsheet, calendar, and Slack writes. Ship custom remote MCP configuration and grants first, followed by sandboxed stdio support.
+4. Ship the initial operations for the [first-class connectors](ARCHITECTURE.md#vault-connectors-and-mcp), starting with the monitoring, Workspace read, and GitHub repository, issue, and pull request read paths. Add Slack notifications and approved email, spreadsheet, calendar, and Slack writes. Ship custom remote MCP configuration and grants first, followed by sandboxed stdio support.
 
 **Acceptance:** Schedule recurring work in a named browser profile, close the browser, and return to the result and its notification. Restart the host across a scheduled occurrence and verify recovery, profile continuity, and duplicate prevention. Demonstrate a workflow that reads a connected service, writes to an explicitly authorized spreadsheet range, and sends a summary to an allowed Slack channel. Verify each connector’s scope and revocation and test custom MCP grant enforcement with a controlled server.
 

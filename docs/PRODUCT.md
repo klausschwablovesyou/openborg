@@ -4,13 +4,13 @@ OpenBorg gives a self-hosting operator a team of AI agents with persistent compu
 
 ## Operator experience
 
-The dark-first, responsive workspace shows conversation and live desktop side by side on wider screens. Focused views expose the terminal, files, and run history on narrow screens. The browser and the macOS, Linux, and Windows desktop apps expose the same conversation, full remote Linux desktop, watch mode, keyboard and mouse takeover, terminal, and files. Both can connect to a local or remote OpenBorg server. The primary navigation grows with the product through Overview, Agents, Automations, Vault, Files, Activity, and Settings.
+The dark-first workspace uses a consistent visual system and puts common actions within easy reach. The responsive layout shows conversation and live desktop side by side on wider screens. Focused views expose the terminal, files, and run history on narrow screens. The browser and the macOS, Linux, and Windows desktop apps expose the same conversation, full remote Linux desktop, watch mode, keyboard and mouse takeover, terminal, and files. Both can connect to a local or remote OpenBorg server. The primary navigation grows with the product through Overview, Agents, Automations, Vault, Files, Activity, and Settings.
 
 Each agent has a name, instructions, a configured model, scoped tools and credentials, resource limits, a workspace, memory, and separate task and conversation histories. Show readiness, current task, approvals, and failures. Provide start, stop, restart, pause, resume, and emergency stop controls with clear consequences. Agents can use both structured Playwright and shell tools and full desktop mouse, keyboard, and screenshot tools for any graphical application, including Chromium and the terminal. Operators can watch several agents at once and request exclusive keyboard and mouse control of a selected desktop. The terminal runs on the agent's computer. File uploads and downloads belong to the selected workspace.
 
 Each desktop has a persistent Chromium profile, independent cookies and sessions, configurable resolution, screenshots, and a keyboard and mouse takeover mode. Operator input and agent control are coordinated so credentials can be entered in private. Browser and filesystem state is isolated by default for every agent. An agent can also retain named profiles for separate accounts, such as Work and Personal. A task or schedule can select a profile explicitly. The MVP supports one active profile per agent, with different agents using their own browsers concurrently.
 
-Profile → Billing should show token usage and estimated model cost per agent and across the installation. The owner should be able to filter by date, provider, and model and inspect individual runs. Use provider-reported usage when available and show missing usage or pricing explicitly.
+Profile → Billing shows token usage and estimated model cost per agent and across the installation. The owner can filter by date, provider, and model and inspect individual runs. The meter uses provider-reported usage and flags missing usage or pricing.
 
 Agents run independently of browser tabs. Automations cover manual runs, cron, one-time schedules, and webhooks, with conditions, retries, notifications, pause, resume, cancellation, and inspectable history. Each recurring occurrence has its own run record.
 
@@ -31,6 +31,6 @@ The MVP uses one host and supports a single trusted owner. It excludes Kubernete
 
 ## Connected services
 
-The workspace exposes first-class connections for DigitalOcean, Cloudflare, New Relic, Google Analytics, Google AdSense, Google Search Console, Gmail, Google Sheets, Google Drive, Google Calendar, and Slack. The owner can connect and test an account, grant selected agents access to named resources, and revoke the connection. The integration roadmap describes the initial actions and approval boundaries.
+The workspace exposes first-class connections for DigitalOcean, Cloudflare, New Relic, Google Analytics, Google AdSense, Google Search Console, Gmail, Google Sheets, Google Drive, Google Calendar, Slack, and GitHub. The owner can connect and test an account, grant selected agents access to named resources, and revoke the connection. The integration roadmap describes the initial actions and approval boundaries.
 
 Support shared credential records with explicit per-agent grants in the built-in vault and first-class Doppler-backed references for teams that already keep secrets there. Keep each agent's browser profile independent of these grants. The owner can also register and selectively grant tools from custom MCP servers.
