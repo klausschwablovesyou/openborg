@@ -70,7 +70,7 @@ API writes an immutable configuration snapshot for each run, referencing mutable
 
 Each timer occurrence locks its schedule row, records a unique occurrence key, and creates a run in the same transaction. Cron schedules use an explicit IANA time zone. On restart, due cron entries fire at most once and then resume their normal cadence. A busy agent records a skipped timer occurrence. Manual runs and webhooks return a busy status when the agent already has work. Webhooks authenticate with a per-automation token and deduplicate by delivery key.
 
-Automations bind to a browser profile. The dispatcher can prepare a stopped agent in the selected profile through its runtime role. If the user selects another profile, the automation stops with a visible configuration error. Busy or slow desktop preparation is retried with durable backoff before any model call starts. A model run that might have produced a side effect is recorded as interrupted on recovery. Pausing prevents new occurrences and cancellation uses the same dispatcher boundary as a manual run. External notification delivery remains an outbox milestone.
+Automations bind to a browser profile. The dispatcher can prepare a stopped agent in the selected profile through its runtime role. If the user selects another profile, the automation stops with a visible configuration error. Busy or slow desktop preparation is retried with durable backoff before any model call starts. A model run that might have produced a side effect is recorded as interrupted on recovery. Pausing prevents new occurrences and cancellation uses the same dispatcher boundary as a manual run. Slack status notifications use a durable outbox. The dispatcher rechecks the grant at delivery, retries confirmed rate limits, and records unconfirmed sends as uncertain to avoid duplicates.
 
 ## Deployment
 
@@ -89,7 +89,7 @@ Use a thin Tauri desktop client for macOS, Linux, and Windows. The launcher open
 
 ## Vault, connectors, and MCP
 
-The vault stores versioned AES-GCM ciphertext, credential type, explicit per-agent grants, and an audit trail. The GitHub App connector checks the grant and repository at use time, then brokers a short-lived token specific to the read operation. Doppler project/config/secret references are planned. Treat the built-in vault as the default and Doppler as a supported backend for shared credentials. Resolve a reference at use time inside the broker using a narrowly scoped read-only service token, and keep bootstrap tokens in the local encrypted vault. Audit actor, reference, action, and result. [Doppler service tokens](https://docs.doppler.com/docs/service-tokens)
+The vault stores versioned AES-GCM ciphertext, credential type, explicit per-agent grants, and an audit trail. The GitHub App connector checks the grant and repository at use time, then brokers a short-lived token specific to the read operation. GitHub and Slack can use Doppler project/config/secret references resolved with a read-only service token. Treat the built-in vault as the default and Doppler as a supported backend for shared credentials. Resolve a reference at use time inside the broker using a narrowly scoped read-only service token, and keep bootstrap tokens in the local encrypted vault. Audit actor, reference, action, and result. [Doppler service tokens](https://docs.doppler.com/docs/service-tokens)
 
 First-class integrations use provider APIs through typed, provider-specific operations. Each connection has an operator-managed account, resource selectors and grant list. The broker holds OAuth refresh tokens, API keys, and Slack installation credentials. Tools receive scoped data responses and resource IDs. Begin with these actions.
 
@@ -106,7 +106,7 @@ First-class integrations use provider APIs through typed, provider-specific oper
 | Google Sheets | Read named spreadsheets and update granted ranges with write permission. [Sheets OAuth scopes](https://developers.google.com/workspace/sheets/api/scopes) |
 | Google Drive | List or read selected files and folders within the granted scope. Prefer per-file access where the workflow permits. [Drive OAuth scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) |
 | Google Calendar | Read availability and events on selected calendars. Grant event creation separately. [Calendar OAuth scopes](https://developers.google.com/workspace/calendar/api/auth) |
-| Slack | Read granted conversations and send messages or notifications to explicitly allowed channels. [Slack OAuth](https://docs.slack.dev/authentication/installing-with-oauth/) · [Posting API](https://docs.slack.dev/reference/methods/chat.postMessage/) |
+| Slack | The bot connector reads recent messages from granted channels. Automations can send plain status messages through a separately enabled and scoped outbox. General agent-authored writes remain planned. [Slack OAuth](https://docs.slack.dev/authentication/installing-with-oauth/) · [Posting API](https://docs.slack.dev/reference/methods/chat.postMessage/) |
 
 Use per-integration OAuth scopes and resource restrictions. Validate Google OAuth client setup, consent, and applicable verification or restricted-scope requirements for self-hosting operators before declaring support. Put external sends, sharing, and writes behind explicit policy. Connector output is untrusted content.
 

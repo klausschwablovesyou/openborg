@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 
 const labels = {
   github_app: 'GitHub App',
+  slack_bot: 'Slack bot',
   api_key: 'API key',
   website_login: 'Website login',
   ssh_key: 'SSH key',
@@ -14,7 +15,7 @@ type Agent = { id: string; name: string }
 type Vault = {
   enabled: boolean
   credentials: {
-    id: string; name: string; kind: Kind; metadata: { repositories?: string[] }; revoked_at: string | null; grants: string[]
+    id: string; name: string; kind: Kind; metadata: { repositories?: string[]; channels?: string[]; source?: 'vault' | 'doppler' }; revoked_at: string | null; grants: string[]
   }[]
   audit: { id: string; name: string; action: string; detail: string; agent: string; created_at: string }[]
 }
@@ -26,6 +27,8 @@ export function Vault({ agents, close, request }: {
   const [vault, setVault] = useState<Vault>()
   const [adding, setAdding] = useState(false)
   const [kind, setKind] = useState<Kind>('github_app')
+  const [source, setSource] = useState<'vault' | 'doppler'>('vault')
+  const [verified, setVerified] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const refresh = async () => setVault(await request<Vault>('/vault'))
@@ -45,10 +48,19 @@ export function Vault({ agents, close, request }: {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
     const get = (key: string) => String(form.get(key) ?? '')
+    const doppler = source === 'doppler' ? {
+      token: get('dopplerToken'), project: get('dopplerProject'), config: get('dopplerConfig'), secret: get('dopplerSecret'),
+    } : undefined
     const data = kind === 'github_app' ? {
       connection: {
         clientId: get('clientId'), installationId: get('installationId'),
-        repositories: get('repositories').split(/[\s,]+/).filter(Boolean), privateKey: get('privateKey'),
+        repositories: get('repositories').split(/[\s,]+/).filter(Boolean),
+        ...(doppler ? { doppler } : { privateKey: get('privateKey') }),
+      },
+    } : kind === 'slack_bot' ? {
+      slack: {
+        channels: get('channels').split(/[\s,]+/).filter(Boolean), notifications: form.has('notifications'),
+        ...(doppler ? { doppler } : { token: get('botToken') }),
       },
     } : { value: get('value') }
     void update(async () => {
@@ -61,31 +73,56 @@ export function Vault({ agents, close, request }: {
     <div className="create-form">
       <div className="key-row"><h2 id="vault-title">Vault</h2><button onClick={close}>Close</button></div>
       {error && <p role="alert" className="error">{error}</p>}
+      {verified && <p role="status">{verified}</p>}
       {vault ? !vault.enabled ? <p>Set the vault key on your server to enable encrypted credentials.</p> : <>
-        <p>Grant agents access to the connections they need. Credentials stay encrypted on your server.</p>
+        <p>Grant agents access to selected GitHub repositories or Slack channels. Store credentials here or resolve them from Doppler when needed.</p>
         {!adding && <div><button className="primary" onClick={() => setAdding(true)}>Add credential</button></div>}
         {adding && <form className="vault-form" onSubmit={add}>
           <label>Name<input name="name" maxLength={80} placeholder="Work GitHub" required /></label>
           <label>Credential type<select aria-label="Credential type" value={kind} onChange={event => setKind(event.target.value as Kind)}>
             {Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
-          {kind === 'github_app' ? <>
+          {kind === 'github_app' && <>
             <label>App client ID<input name="clientId" maxLength={100} required /></label>
             <label>Installation ID<input name="installationId" inputMode="numeric" maxLength={19} required /></label>
             <label>Repositories<textarea name="repositories" placeholder="owner/repository" rows={2} required /></label>
-            <label>App private key<textarea name="privateKey" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>
+          </>}
+          {kind === 'slack_bot' && <>
+            <label>Channel IDs<textarea name="channels" placeholder="C0123456789" rows={2} required /></label>
+            <label className="checkbox-label"><input type="checkbox" name="notifications" />Allow automation notifications</label>
+          </>}
+          {kind === 'github_app' || kind === 'slack_bot' ? <>
+            <label>Secret source<select value={source} onChange={event => setSource(event.target.value as 'vault' | 'doppler')}>
+              <option value="vault">OpenBorg Vault</option><option value="doppler">Doppler</option>
+            </select></label>
+            {source === 'doppler' ? <>
+              <label>Doppler project<input name="dopplerProject" maxLength={100} required /></label>
+              <label>Doppler config<input name="dopplerConfig" maxLength={100} required /></label>
+              <label>Secret name<input name="dopplerSecret" maxLength={101} required /></label>
+              <label>Read-only service token<input type="password" name="dopplerToken" autoComplete="off" maxLength={306} required /></label>
+            </> : kind === 'github_app'
+              ? <label>App private key<textarea name="privateKey" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>
+              : <label>Slack bot token<input type="password" name="botToken" autoComplete="off" maxLength={404} required /></label>}
           </> : <label>Secret value<textarea name="value" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>}
           <div className="actions"><button type="button" onClick={() => setAdding(false)}>Cancel</button><button className="primary" disabled={busy}>Save credential</button></div>
         </form>}
         {vault.credentials.length ? <ul className="vault-records">{vault.credentials.map(item => <li key={item.id}>
           <div className="key-row">
-            <div><h3>{item.name}</h3><p>{labels[item.kind]}</p></div>
+            <div><h3>{item.name}</h3><p>{labels[item.kind]}{item.metadata.source === 'doppler' ? ' · Doppler' : ''}</p></div>
             {item.revoked_at ? <span className="chip">Revoked</span> :
               <button disabled={busy} onClick={() => {
                 if (confirm('Revoke ' + item.name + '?')) void update(async () => { await request('/vault/' + item.id + '/revoke', {}) })
               }}>Revoke credential</button>}
           </div>
           {item.metadata.repositories?.length ? <p>{item.metadata.repositories.join(', ')}</p> : null}
+          {item.metadata.channels?.length ? <p>{item.metadata.channels.join(', ')}</p> : null}
+          {item.kind === 'github_app' && !item.revoked_at && <div><button disabled={busy} onClick={() => {
+            setVerified('')
+            void update(async () => {
+              await request('/vault/' + item.id + '/test', {})
+              setVerified(item.name + ' connected.')
+            })
+          }}>Test connection</button></div>}
           {!item.revoked_at && <details>
             <summary>Agent access{item.grants.length ? ' · ' + item.grants.length : ''}</summary>
             {agents.length ? agents.map(agent => {

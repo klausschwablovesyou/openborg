@@ -5,8 +5,9 @@ import { runClaude } from './claude.ts'
 import { runOpenAI } from './openai.ts'
 import type { ToolResult } from './model-tools.ts'
 import { summarizeUsage, type Provider } from './usage.ts'
-import { githubConnections, useGitHub } from './vault.ts'
+import { githubConnections, slackConnections, useGitHub, useSlack } from './vault.ts'
 import { scheduleDue } from './automations.ts'
+import { deliverNotification } from './notifications.ts'
 import { db, migrate } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 
@@ -65,6 +66,7 @@ async function execute(run: Run) {
     const runModel = run.provider === 'openai' ? runOpenAI : runClaude
     await runModel({
       model: run.model, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
+      slackConnections: await slackConnections(run.agent_id),
       history: [...history.rows.reverse().flatMap(record => [
         { role: 'user' as const, content: record.prompt },
         { role: 'assistant' as const, content: record.output || '(No response)' },
@@ -88,6 +90,7 @@ async function execute(run: Run) {
         signal.throwIfAborted()
         await db.query('UPDATE runs SET activity = array_append(activity, $2) WHERE id = $1', [run.id, name])
         if (name === 'github') return useGitHub(run.agent_id, input, signal)
+        if (name === 'slack_history') return useSlack(run.agent_id, input, signal)
         try {
           const result = await runtime<ToolResult>(base + '/tools/' + key, 'POST', { ...input, name })
           signal.throwIfAborted()
@@ -121,12 +124,18 @@ async function execute(run: Run) {
     clearInterval(timer)
     if (key) await runtime(base + '/lease/' + key, 'DELETE').catch(() => {})
     await db.query(`
-      UPDATE runs SET output = $2, status = CASE
+      WITH final AS (UPDATE runs SET output = $2, status = CASE
         WHEN cancel_requested AND $3::text <> 'interrupted' THEN 'cancelled' ELSE $3 END,
         error = CASE WHEN cancel_requested THEN NULL ELSE $4 END,
         finished_at = CASE WHEN $3 = 'queued' AND NOT cancel_requested THEN NULL ELSE now() END,
         available_at = CASE WHEN $3 = 'queued' THEN now() + ($5::int * interval '5 seconds') ELSE available_at END
-      WHERE id = $1
+      WHERE id = $1 RETURNING id, status, automation_id)
+      INSERT INTO notification_outbox (run_id,credential_id,channel,state)
+      SELECT f.id,a.notification_credential,a.notification_channel,'pending' FROM final f
+      JOIN automations a ON a.id=f.automation_id
+      WHERE f.status IN ('completed','failed','interrupted','cancelled')
+        AND a.notification_credential IS NOT NULL AND a.notification_channel IS NOT NULL
+      ON CONFLICT DO NOTHING
     `, [run.id, output, status, error ?? null, run.ready_attempts])
   }
 }
@@ -147,11 +156,16 @@ try {
       error = 'Previous execution was interrupted. Review the workspace before retrying.'
     WHERE status = 'running'
   `)
+  await db.query("UPDATE notification_outbox SET state='uncertain',error='Dispatcher stopped before delivery was confirmed' WHERE state='sending'")
+  let notification: Promise<unknown> | undefined
   let nextScheduleCheck = 0
   while (!shutdown.signal.aborted) {
     try {
       if (Date.now() >= nextScheduleCheck) {
         nextScheduleCheck = Date.now() + 1000
+        if (!notification) notification = deliverNotification(shutdown.signal)
+          .catch(() => console.error('Notification delivery unavailable'))
+          .finally(() => { notification = undefined })
         await scheduleDue().catch(() => console.error('Automation schedule unavailable'))
       }
       while (active.size < concurrency && !shutdown.signal.aborted) {
@@ -180,7 +194,7 @@ try {
     }
     await sleep(400, undefined, { signal: shutdown.signal }).catch(() => {})
   }
-  await Promise.allSettled(active.values())
+  await Promise.allSettled([...active.values(), notification])
 } finally {
   lock.release()
   await db.end()

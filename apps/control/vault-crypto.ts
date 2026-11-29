@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 const format = 1
 const cipherName = 'aes-256-gcm'
 export const credentialKinds = [
-  'github_app', 'api_key', 'website_login', 'ssh_key', 'oauth', 'environment', 'secure_note',
+  'github_app', 'slack_bot', 'api_key', 'website_login', 'ssh_key', 'oauth', 'environment', 'secure_note',
 ] as const
 export type CredentialKind = typeof credentialKinds[number]
 

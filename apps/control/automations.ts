@@ -5,6 +5,8 @@ import { z } from 'zod'
 import { db } from './db.ts'
 import { RuntimeError } from './runtime.ts'
 import { nextCron } from './schedules.ts'
+import { enabledSlackNotifications } from './vault.ts'
+import { slackChannel } from './slack.ts'
 
 type Automation = {
   id: string; agent_id: string; name: string; prompt: string; kind: 'once' | 'cron' | 'webhook'
@@ -81,19 +83,25 @@ export function automations(app: FastifyInstance) {
     const [items, history] = await Promise.all([
       db.query(`
         SELECT a.id,a.name,a.agent_id,a.kind,a.cron,a.timezone,a.next_run_at,a.paused,g.name AS agent_name,
-          COALESCE(p.name, 'Default') AS profile_name, a.condition
+          COALESCE(p.name, 'Default') AS profile_name, a.condition, a.notification_channel
         FROM automations a JOIN agents g ON g.id=a.agent_id
         LEFT JOIN browser_profiles p ON p.id::text=a.browser_profile AND p.agent_id=a.agent_id
         ORDER BY a.created_at DESC
       `),
       db.query(`
         SELECT e.scheduled_for,e.source,e.reason,e.run_id,a.name,a.agent_id,
-          r.status,r.error,r.ready_attempts
+          r.status,r.error,r.ready_attempts,n.state AS notification_state,n.error AS notification_error
         FROM automation_occurrences e JOIN automations a ON a.id=e.automation_id LEFT JOIN runs r ON r.id=e.run_id
+        LEFT JOIN notification_outbox n ON n.run_id=r.id
         ORDER BY e.created_at DESC LIMIT 40
       `),
     ])
     return { automations: items.rows, history: history.rows }
+  })
+
+  app.get('/api/automations/notification-options', async request => {
+    const { agent } = z.object({ agent: z.uuid() }).parse(request.query)
+    return enabledSlackNotifications(agent)
   })
 
   app.post('/api/automations', async (request, reply) => {
@@ -106,12 +114,20 @@ export function automations(app: FastifyInstance) {
       when: z.iso.datetime().optional(),
       timezone: z.string().trim().max(80).default('UTC'),
       condition: z.enum(['always', 'previous_completed']).default('always'),
+      notification: z.object({ credential: z.uuid(), channel: slackChannel }).optional(),
     }).parse(request.body)
     const agent = await db.query('SELECT id FROM agents WHERE id = $1', [body.agent])
     if (!agent.rowCount) throw new RuntimeError(404, 'Agent not found')
     if (body.profile !== 'default') {
       const profile = await db.query('SELECT id FROM browser_profiles WHERE agent_id = $1 AND id = $2', [body.agent, body.profile])
       if (!profile.rowCount) throw new RuntimeError(404, 'Browser profile not found')
+    }
+    if (body.notification) {
+      const destination = body.notification
+      const options = await enabledSlackNotifications(body.agent)
+      if (!options.some(option => option.id === destination.credential && option.channels.includes(destination.channel))) {
+        throw new RuntimeError(400, 'Select a granted Slack notification channel')
+      }
     }
     let when: Date | null = null
     if (body.kind === 'once') {
@@ -124,10 +140,10 @@ export function automations(app: FastifyInstance) {
     const token = body.kind === 'webhook' ? randomBytes(32).toString('hex') : undefined
     const id = randomUUID()
     await db.query(`
-      INSERT INTO automations (id, name, agent_id, browser_profile, prompt, kind, cron, timezone, next_run_at, condition, webhook_hash)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+      INSERT INTO automations (id, name, agent_id, browser_profile, prompt, kind, cron, timezone, next_run_at, condition, webhook_hash, notification_credential, notification_channel)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
     `, [id, body.name, body.agent, body.profile, body.prompt, body.kind, body.kind === 'cron' ? body.cron : null,
-      body.timezone, when, body.condition, token ? hash(token) : null])
+      body.timezone, when, body.condition, token ? hash(token) : null, body.notification?.credential ?? null, body.notification?.channel ?? null])
     return reply.code(201).send({ id, webhookToken: token })
   })
 

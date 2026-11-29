@@ -73,6 +73,14 @@ export async function migrate() {
         credential_id uuid NOT NULL REFERENCES vault_credentials(id), agent_id uuid REFERENCES agents(id),
         detail text, created_at timestamptz NOT NULL DEFAULT now()
       );
+      ALTER TABLE automations ADD COLUMN IF NOT EXISTS notification_credential uuid REFERENCES vault_credentials(id);
+      ALTER TABLE automations ADD COLUMN IF NOT EXISTS notification_channel text;
+      CREATE TABLE IF NOT EXISTS notification_outbox (
+        run_id uuid PRIMARY KEY REFERENCES runs(id), credential_id uuid NOT NULL REFERENCES vault_credentials(id),
+        channel text NOT NULL, state text NOT NULL CHECK (state IN ('pending','sending','sent','failed','uncertain')),
+        attempts int NOT NULL DEFAULT 0, available_at timestamptz NOT NULL DEFAULT now(), error text
+      );
+      CREATE INDEX IF NOT EXISTS notification_outbox_pending ON notification_outbox (available_at) WHERE state = 'pending';
       CREATE TABLE IF NOT EXISTS owner_sessions (
         token_hash text PRIMARY KEY, expires_at timestamptz NOT NULL
       );

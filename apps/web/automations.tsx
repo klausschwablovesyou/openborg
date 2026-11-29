@@ -3,11 +3,13 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 type Agent = { id: string; name: string }
 type Automatic = {
   id: string; name: string; agent_name: string; profile_name: string; kind: 'once' | 'cron' | 'webhook'
+  notification_channel: string | null
   cron: string | null; timezone: string; next_run_at: string | null; paused: boolean
 }
 type Occurrence = {
   name: string; agent_id: string; run_id: string | null; scheduled_for: string; source: string; reason: string | null
   status: string | null; error: string | null; ready_attempts: number | null
+  notification_state: string | null; notification_error: string | null
 }
 type ScheduleData = { automations: Automatic[]; history: Occurrence[] }
 
@@ -23,6 +25,8 @@ export function Automations({ agents, close, request }: {
   const [kind, setKind] = useState<Automatic['kind']>('once')
   const [profiles, setProfiles] = useState<{ id: string; name: string }[]>([])
   const [profile, setProfile] = useState('default')
+  const [channels, setChannels] = useState<{ id: string; name: string; channels: string[] }[]>([])
+  const [notify, setNotify] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [webhook, setWebhook] = useState<{ id: string; token: string }>()
@@ -39,13 +43,18 @@ export function Automations({ agents, close, request }: {
     if (!creating || !agent) return
     let current = true
     setProfiles([])
-    request<{ active: string; profiles: { id: string; name: string }[] }>('/agents/' + agent + '/profiles')
-      .then(result => {
-        if (current) {
-          setProfiles(result.profiles)
-          setProfile(result.active)
-        }
-      }).catch(failure => { if (current) setError(failure.message) })
+    setChannels([])
+    setNotify('')
+    Promise.all([
+      request<{ active: string; profiles: { id: string; name: string }[] }>('/agents/' + agent + '/profiles'),
+      request<{ id: string; name: string; channels: string[] }[]>('/automations/notification-options?agent=' + agent),
+    ]).then(([result, destinations]) => {
+      if (current) {
+        setProfiles(result.profiles)
+        setProfile(result.active)
+        setChannels(destinations)
+      }
+    }).catch(failure => { if (current) setError(failure.message) })
     return () => { current = false }
   }, [agent, creating])
 
@@ -60,9 +69,10 @@ export function Automations({ agents, close, request }: {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
     const data = Object.fromEntries(fields)
+    const [credential, channel] = notify.split(':')
     void act(async () => {
       const result = await request<{ id: string; webhookToken?: string }>('/automations', {
-        ...data, agent, profile, kind,
+        ...data, agent, profile, kind, notification: notify ? { credential, channel } : undefined,
         when: kind === 'once' ? new Date(String(data.when)).toISOString() : undefined,
       })
       if (result.webhookToken) setWebhook({ id: result.id, token: result.webhookToken })
@@ -103,6 +113,10 @@ export function Automations({ agents, close, request }: {
         <label>Run condition<select name="condition" aria-label="Run condition">
           <option value="always">Always</option><option value="previous_completed">Previous run completed</option>
         </select></label>
+        {channels.length > 0 && <label>Slack notification<select aria-label="Slack notification" value={notify} onChange={event => setNotify(event.target.value)}>
+          <option value="">Off</option>
+          {channels.flatMap(item => item.channels.map(channel => <option key={item.id + channel} value={item.id + ':' + channel}>{item.name} · {channel}</option>))}
+        </select></label>}
         <div className="actions"><button type="button" onClick={() => setCreating(false)}>Cancel</button>
           <button className="primary" disabled={busy || !profiles.length}>Save automation</button></div>
       </form>}
@@ -117,6 +131,7 @@ export function Automations({ agents, close, request }: {
           </div>
         </div>
         <p>{item.paused ? 'Paused' : item.kind === 'webhook' ? 'Webhook' : item.next_run_at ? 'Next run ' + date(item.next_run_at) : 'One-time schedule complete'}</p>
+        {item.notification_channel && <p>Slack · {item.notification_channel}</p>}
         {item.cron && <p><code>{item.cron}</code> · {item.timezone}</p>}
       </li>)}</ul> : <p>No automations yet.</p> : <p role="status">Loading automations…</p>}
       {data?.history.length ? <details open>
@@ -126,6 +141,7 @@ export function Automations({ agents, close, request }: {
             <div><strong>{item.name}</strong><p>{date(item.scheduled_for)} · {item.source}{item.ready_attempts && item.ready_attempts > 1 ? ' · Attempt ' + item.ready_attempts : ''}</p></div>
             <span className="chip">{item.status ?? 'Skipped'}</span>
           </div>
+          {item.notification_state && <p>Slack · {item.notification_state}{item.notification_error ? ' · ' + item.notification_error : ''}</p>}
           {(item.error || item.reason) && <p>{item.error || item.reason}</p>}
           {(item.status === 'queued' || item.status === 'running') && <button disabled={busy} onClick={() => act(async () => {
             await request('/agents/' + item.agent_id + '/runs/' + item.run_id + '/cancel', {})

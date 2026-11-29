@@ -64,11 +64,13 @@ Open **Profile** to see **Billing**. The meter shows recorded model tokens and s
 
 Create a GitHub App with the read permissions you need for repository metadata, issues, or pull requests. Install it on the repositories you want to share. In **Vault**, add a **GitHub App** credential with the app client ID, installation ID, private key, and allowed repositories. Grant access to one or more agents. OpenBorg requests a short-lived token scoped to the repository and read operation each time an agent uses the connection. [GitHub App permissions](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app)
 
-The vault works when the server has a 32-byte hex `OPENBORG_VAULT_KEY`. If you’re upgrading an existing installation, generate one with `openssl rand -hex 32`, save it in `.env`, and recreate the API and dispatcher. Back up that key separately from the database. [Vault security](docs/SECURITY.md)
+The vault works when the server has a 32-byte hex `OPENBORG_VAULT_KEY`. If you’re upgrading an existing installation, generate one with `openssl rand -hex 32`, save it in `.env`, and recreate the API and dispatcher. Back up that key separately from the database. For GitHub or Slack, choose **Doppler** as the secret source and supply the project, config, secret name, and a read-only service token. OpenBorg reads the referenced value at use time. [Doppler service tokens](https://docs.doppler.com/docs/service-tokens) [Vault security](docs/SECURITY.md)
 
 ## Run work in the background
 
 Open **Automations**, choose an agent and browser profile, and enter a task. Use a one-time date, a recurring cron schedule, a webhook, or **Run now**. Scheduled work can start a stopped computer and runs without an open browser tab. Pause schedules, cancel runs, and see recent outcomes in execution history. OpenBorg retries transient desktop startup failures before it contacts the model.
+
+Add a **Slack bot** credential in Vault, allow automation notifications, and grant it to the agent. A configured automation can post run status to an allowed channel. The same credential supports agent reads of selected channels when the bot has history access. [Slack bot scopes](https://docs.slack.dev/reference/methods/conversations.history/)
 
 A webhook uses its own Bearer token and an `Idempotency-Key` for each delivery. A repeated key returns the original run. The configured task and profile stay the same across webhook deliveries.
 
@@ -86,9 +88,9 @@ OpenBorg currently targets a trusted, single owner. The agent has broad access t
 
 ## Roadmap
 
-**Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude and OpenAI, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub, and background automations.
+**Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude and OpenAI, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub, background automations, Doppler-backed GitHub and Slack credentials, and Slack status notifications.
 
-**Planned** — More providers, Doppler-backed credentials, external notifications, more first-party connectors, and custom MCP servers. The release roadmap includes desktop apps for macOS, Linux, and Windows, plus one-command Droplet and EC2 deploys. [Full roadmap](docs/ROADMAP.md)
+**Planned** — More providers, more credential brokers and notification channels, additional first-party connectors, and custom MCP servers. The release roadmap includes desktop apps for macOS, Linux, and Windows, plus one-command Droplet and EC2 deploys. [Full roadmap](docs/ROADMAP.md)
 
 ## Tests
 

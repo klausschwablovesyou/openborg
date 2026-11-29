@@ -53,3 +53,39 @@ test('GitHub signs an App JWT, requests only the granted repository, and keeps t
   assert.deepEqual(JSON.parse(result).map((item: { number: number }) => item.number), [12])
   assert.doesNotMatch(result, /test-installation-token|private body/)
 })
+
+test('Doppler resolves only the configured secret through its authenticated endpoint', async () => {
+  const { dopplerReference, resolveDoppler } = await import('../apps/control/doppler.ts')
+  const reference = dopplerReference.parse({ token: 'dp.st.readonlyexample', project: 'openborg', config: 'prod', secret: 'APP_KEY' })
+  const signal = new AbortController().signal
+  const send: typeof fetch = async (url, init) => {
+    assert.equal(String(url), 'https://api.doppler.com/v3/configs/config/secret?project=openborg&config=prod&name=APP_KEY')
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer dp.st.readonlyexample')
+    assert.equal(init?.redirect, 'error')
+    return Response.json({ name: 'APP_KEY', value: { raw: 'reference', computed: 'resolved value' } })
+  }
+  assert.equal(await resolveDoppler(reference, signal, send), 'resolved value')
+  await assert.rejects(resolveDoppler(reference, signal, async () => Response.json({ name: 'OTHER_KEY', value: { computed: 'value' } })), /different/)
+})
+
+test('Slack notification scopes the channel, waits on 429, and sends plain status text', async () => {
+  const { SlackRateLimit, slackConnection, slackNotify } = await import('../apps/control/slack.ts')
+  const connection = slackConnection.parse({ token: 'xoxb-playback-fixture', channels: ['C0123456789'], notifications: true })
+  const signal = new AbortController().signal
+  let called = false
+  const send: typeof fetch = async (url, init) => {
+    called = true
+    assert.equal(String(url), 'https://slack.com/api/chat.postMessage')
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer xoxb-playback-fixture')
+    assert.deepEqual(JSON.parse(String(init?.body)), {
+      channel: 'C0123456789', text: 'Run completed.', mrkdwn: false, link_names: false,
+      unfurl_links: false, unfurl_media: false,
+    })
+    return new Response(null, { status: 429, headers: { 'retry-after': '15' } })
+  }
+  await assert.rejects(slackNotify(connection, 'C9876543210', 'Run completed.', signal, send), /outside/)
+  assert.equal(called, false)
+  await assert.rejects(slackNotify(connection, 'C0123456789', 'Run completed.', signal, send),
+    failure => failure instanceof SlackRateLimit && failure.seconds === 15)
+  assert.equal(called, true)
+})

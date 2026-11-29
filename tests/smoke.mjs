@@ -195,6 +195,27 @@ assert.equal(duplicate.duplicate, true)
 assert.equal(duplicate.run, accepted.run)
 await until(async () => (await call(base + '/runs')).find(item => item.id === accepted.run && item.status === 'completed'), 'webhook run completion')
 
+const notificationName = 'Notification revocation smoke'
+const slack = await call('/api/vault', {
+  name: 'CI Slack', kind: 'slack_bot',
+  slack: { token: 'xoxb-fake-fixture-token', channels: ['C0123456789'], notifications: true },
+}, { status: 201 })
+const slackGrants = '/api/vault/' + slack.id + '/grants'
+await call(slackGrants, { agent: agent.id, allow: true })
+assert.equal((await call('/api/automations/notification-options?agent=' + agent.id))[0].id, slack.id)
+const notify = await call('/api/automations', {
+  name: notificationName, agent: agent.id, prompt: profilePrompt, kind: 'webhook',
+  notification: { credential: slack.id, channel: 'C0123456789' },
+}, { status: 201 })
+// Revoke before queuing to exercise the outbox without calling the real Slack API.
+await call(slackGrants, { agent: agent.id, allow: false })
+await call('/api/automations/' + notify.id + '/run', {})
+const notice = await until(async () => {
+  return (await call('/api/automations')).history.find(item => item.name === notificationName && item.notification_state === 'failed')
+}, 'notification permission check')
+assert.equal(notice.status, 'completed')
+assert.equal(notice.notification_error, 'Slack grant no longer available')
+
 await call(secondPath + '/computer', { action: 'stop' })
 await call(base + '/computer', { action: 'stop' })
 console.log('Passed authenticated VNC, private takeover, terminal, tool execution, isolated browser and workspace persistence, and automation checks')

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.0
+
+- Added Doppler-backed GitHub and Slack credentials with resolution at use time.
+- Added channel-scoped Slack history and automation status notifications through a durable outbox.
+- Added GitHub connection testing from the vault.
+
 ## 0.5.0
 
 - Added durable background automations with one-time, recurring, manual, and authenticated webhook triggers.

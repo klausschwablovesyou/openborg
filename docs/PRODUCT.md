@@ -12,7 +12,7 @@ Each desktop has a persistent Chromium profile, independent cookies and sessions
 
 Profile → Billing shows token usage and estimated model cost per agent and across the installation. The owner can filter by date, provider, and model and inspect individual runs. The meter uses provider-reported usage and flags missing usage or pricing.
 
-Agents run independently of browser tabs. Automations cover manual runs, cron, one-time schedules, and webhooks, with conditional execution, bounded desktop startup retries, pause, resume, cancellation, and inspectable history. External notifications are planned. Each recurring occurrence has its own run record.
+Agents run independently of browser tabs. Automations cover manual runs, cron, one-time schedules, and webhooks, with conditional execution, bounded desktop startup retries, pause, resume, cancellation, and inspectable history. Slack status notifications are available for configured automations. Other notification channels are planned. Each recurring occurrence has its own run record.
 
 The vault covers website logins, API keys, SSH keys, environment variables, OAuth credentials, and secure notes. The operator controls grants and revocation and can inspect credential use. Prefer applying credentials through a scoped broker where the integration permits it. Treat an authenticated browser session as sensitive data.
 
@@ -33,4 +33,4 @@ The MVP uses one host and supports a single trusted owner. It excludes Kubernete
 
 The workspace exposes first-class connections for DigitalOcean, Cloudflare, New Relic, Google Analytics, Google AdSense, Google Search Console, Gmail, Google Sheets, Google Drive, Google Calendar, Slack, and GitHub. The owner can connect and test an account, grant selected agents access to named resources, and revoke the connection. The integration roadmap describes the initial actions and approval boundaries.
 
-The built-in vault shares encrypted credential records through explicit per-agent grants. GitHub App access is the first brokered integration. Plan first-class Doppler-backed references for teams that already keep secrets there. Keep each agent's browser profile independent of these grants. The owner can also register and selectively grant tools from custom MCP servers.
+The built-in vault shares encrypted credential records through explicit per-agent grants. GitHub App access is the first brokered integration. GitHub and Slack connections can resolve secrets from Doppler at use time. Keep each agent's browser profile independent of these grants. The owner can also register and selectively grant tools from custom MCP servers.

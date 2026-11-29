@@ -5,7 +5,8 @@ import { z } from 'zod'
 import { db } from './db.ts'
 import { RuntimeError } from './runtime.ts'
 import { credentialKinds, seal, unseal, vaultKey, type CredentialKind } from './vault-crypto.ts'
-import { githubApp, githubRead, githubRequest, validateGitHubKey } from './github.ts'
+import { slackConnection, slackHistory, slackRequest, type SlackConnection } from './slack.ts'
+import { githubConnection, githubRead, githubRequest, resolvedGitHubApp, validateGitHubKey } from './github.ts'
 
 const idSchema = z.uuid()
 const key = vaultKey()
@@ -50,23 +51,26 @@ export function vault(app: FastifyInstance) {
   })
   app.post('/api/vault', async (request, reply) => {
     const encryption = requireKey()
-    const { name, kind, value, connection } = z.object({
+    const { name, kind, value, connection, slack } = z.object({
       name: z.string().trim().min(1).max(80),
       kind: z.enum(credentialKinds),
       value: z.string().min(1).max(12000).optional(),
-      connection: githubApp.optional(),
+      connection: githubConnection.optional(),
+      slack: slackConnection.optional(),
     }).parse(request.body)
-    if (kind === 'github_app' && !connection || kind !== 'github_app' && !value) throw new RuntimeError(400, 'Fill in the credential fields')
-    if (connection && kind === 'github_app') {
+    if (kind === 'github_app' ? !connection : kind === 'slack_bot' ? !slack : !value) throw new RuntimeError(400, 'Fill in the credential fields')
+    if (connection?.privateKey && kind === 'github_app') {
       try { validateGitHubKey(connection.privateKey) }
       catch { throw new RuntimeError(400, 'Enter a valid GitHub App RSA private key') }
     }
     const id = randomUUID()
     const github = kind === 'github_app' ? connection : undefined
+    const slackBot = kind === 'slack_bot' ? slack : undefined
     await transaction(async client => {
       await client.query('INSERT INTO vault_credentials (id, name, kind, sealed, metadata) VALUES ($1,$2,$3,$4,$5)', [
-        id, name, kind, seal(encryption, id, kind, github ? JSON.stringify(github) : value!),
-        github ? { repositories: github.repositories } : {},
+        id, name, kind, seal(encryption, id, kind, github || slackBot ? JSON.stringify(github ?? slackBot) : value!),
+        github ? { repositories: github.repositories, source: github.doppler ? 'doppler' : 'vault' }
+          : slackBot ? { channels: slackBot.channels, source: slackBot.doppler ? 'doppler' : 'vault', notifications: slackBot.notifications } : {},
       ])
       await audit(client, 'created', id)
     })
@@ -87,6 +91,25 @@ export function vault(app: FastifyInstance) {
       if (change.rowCount) await audit(client, allow ? 'granted' : 'grant_revoked', id, agent)
       return { allowed: allow }
     })
+  })
+  app.post<{ Params: { id: string } }>('/api/vault/:id/test', async request => {
+    const encryption = requireKey()
+    const id = idSchema.parse(request.params.id)
+    const { rows: [item] } = await db.query<{ sealed: Buffer }>(
+      "SELECT sealed FROM vault_credentials WHERE id = $1 AND kind = 'github_app' AND revoked_at IS NULL", [id],
+    )
+    if (!item) throw new RuntimeError(404, 'GitHub connection unavailable')
+    const signal = AbortSignal.timeout(15000)
+    try {
+      const connection = githubConnection.parse(JSON.parse(unseal(encryption, id, 'github_app', item.sealed)))
+      const github = await resolvedGitHubApp(connection, signal)
+      await githubRead(github, { connection: id, repository: github.repositories[0], operation: 'repository' }, signal)
+      await audit(db, 'tested', id)
+      return { ready: true }
+    } catch {
+      await audit(db, 'test_failed', id)
+      throw new RuntimeError(422, 'Could not verify the connection. Check Doppler, the GitHub App key, and repository permissions.')
+    }
   })
   app.post<{ Params: { id: string } }>('/api/vault/:id/revoke', async request => {
     requireKey()
@@ -129,16 +152,75 @@ export async function useGitHub(agent: string, input: unknown, signal: AbortSign
     return { text: 'GitHub connection unavailable' }
   }
   try {
-    const connection = githubApp.parse(JSON.parse(unseal(key, request.connection, item.kind, item.sealed)))
+    const connection = githubConnection.parse(JSON.parse(unseal(key, request.connection, item.kind, item.sealed)))
     if (!connection.repositories.includes(request.repository)) {
       await audit(db, 'denied', request.connection, agent, detail)
       return { text: 'Repository outside the connection grant' }
     }
-    const text = await githubRead(connection, request, AbortSignal.any([signal, AbortSignal.timeout(15000)]))
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(15000)])
+    const github = await resolvedGitHubApp(connection, limit)
+    const text = await githubRead(github, request, limit)
     await audit(db, 'used', request.connection, agent, detail)
     return { text }
   } catch {
     await audit(db, 'failed', request.connection, agent, detail)
     return { text: 'GitHub request failed. Check the installation and its permissions.' }
+  }
+}
+
+
+export async function slackConnections(agent: string) {
+  if (!key) return []
+  const { rows } = await db.query<{ id: string; name: string; channels: string[] }>(`
+    SELECT c.id, c.name, c.metadata -> 'channels' AS channels
+    FROM vault_credentials c JOIN vault_grants g ON g.credential_id = c.id
+    WHERE c.kind = 'slack_bot' AND c.revoked_at IS NULL AND g.agent_id = $1
+  `, [agent])
+  return rows
+}
+
+export async function enabledSlackNotifications(agent: string) {
+  if (!key) return []
+  const { rows } = await db.query<{ id: string; name: string; channels: string[] }>(`
+    SELECT c.id,c.name,c.metadata -> 'channels' AS channels FROM vault_credentials c
+    JOIN vault_grants g ON g.credential_id = c.id
+    WHERE c.kind = 'slack_bot' AND c.revoked_at IS NULL AND g.agent_id = $1
+      AND c.metadata -> 'notifications' = 'true'::jsonb
+  `, [agent])
+  return rows
+}
+
+export async function grantedSlack(id: string, agent: string, channel: string, operation: string): Promise<SlackConnection | undefined> {
+  if (!key) return
+  const { rows: [record] } = await db.query<{ sealed: Buffer; allowed: boolean }>(`
+    SELECT c.sealed, (g.agent_id IS NOT NULL AND c.revoked_at IS NULL) AS allowed
+    FROM vault_credentials c LEFT JOIN vault_grants g ON g.credential_id = c.id AND g.agent_id = $2
+    WHERE c.id = $1 AND c.kind = 'slack_bot'
+  `, [id, agent])
+  if (!record) return
+  if (record.allowed) {
+    const connection = slackConnection.parse(JSON.parse(unseal(key, id, 'slack_bot', record.sealed)))
+    if (connection.channels.includes(channel) && (operation !== 'notification' || connection.notifications)) return connection
+  }
+  await audit(db, 'denied', id, agent, operation + ' ' + channel)
+}
+
+export async function auditSlack(action: string, id: string, agent: string, channel: string, operation: 'history' | 'notification') {
+  await audit(db, action, id, agent, operation + ' ' + channel)
+}
+
+export async function useSlack(agent: string, input: unknown, signal: AbortSignal) {
+  const args = slackRequest.safeParse(input)
+  if (!args.success) return { text: 'Slack requires a granted connection and channel' }
+  const { connection, channel } = args.data
+  const allowed = await grantedSlack(connection, agent, channel, 'history')
+  if (!allowed) return { text: 'Slack connection unavailable' }
+  try {
+    const text = await slackHistory(allowed, channel, AbortSignal.any([signal, AbortSignal.timeout(15000)]))
+    await auditSlack('used', connection, agent, channel, 'history')
+    return { text }
+  } catch {
+    await auditSlack('failed', connection, agent, channel, 'history')
+    return { text: 'Slack request failed. Check token scopes and channel membership.' }
   }
 }
