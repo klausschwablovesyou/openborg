@@ -5,7 +5,7 @@ export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 db.on('error', () => console.error('Database connection lost'))
 
 // Advance this version when the schema DDL changes.
-const schemaVersion = 4
+const schemaVersion = 5
 
 export async function migrate() {
   const client = await db.connect()
@@ -91,9 +91,15 @@ export async function migrate() {
         event_id text PRIMARY KEY, binding_id uuid NOT NULL, thread_ts text NOT NULL, user_id text NOT NULL,
         prompt text NOT NULL, run_id uuid UNIQUE REFERENCES runs(id), created_at timestamptz NOT NULL DEFAULT now()
       );
+      ALTER TABLE slack_events ADD COLUMN IF NOT EXISTS file_ids text[] NOT NULL DEFAULT '{}';
       ALTER TABLE slack_events ADD COLUMN IF NOT EXISTS message_ts text;
       ALTER TABLE slack_events ADD COLUMN IF NOT EXISTS reply_ts text;
       ALTER TABLE slack_events ADD COLUMN IF NOT EXISTS reacted_with text;
+      CREATE TABLE IF NOT EXISTS slack_file_shares (
+        run_id uuid NOT NULL REFERENCES runs(id), filename text NOT NULL, digest text NOT NULL,
+        status text NOT NULL CHECK (status IN ('sending','sent','failed','uncertain')),
+        PRIMARY KEY (run_id,filename,digest)
+      );
       CREATE TABLE IF NOT EXISTS slack_reactions (
         event_id text NOT NULL REFERENCES slack_events(event_id), target_ts text NOT NULL, user_id text NOT NULL,
         emoji text NOT NULL, occurred numeric NOT NULL, active boolean NOT NULL,

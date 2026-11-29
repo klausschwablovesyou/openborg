@@ -117,3 +117,93 @@ test('Slack connection testing resolves the current Doppler token without readin
   await assert.rejects(testSlackConnection(connection, signal, send), /rejected/)
   assert.deepEqual(requests, ['Bearer xoxb-pilot-old-example', 'Bearer xoxb-pilot-new-example'])
 })
+
+test('Slack attachments stay on the Slack file host and retain their byte content', async () => {
+  const { downloadSlackAttachment, slackConnection } = await import('../apps/control/slack.ts')
+  const connection = slackConnection.parse({ token: 'xoxb-attachment-fixture-token', channels: ['C0123456789'] })
+  const signal = AbortSignal.timeout(1000)
+  const bytes = Uint8Array.of(0, 137, 80, 255)
+  let destination = 'https://files.slack.com/files-pri/T0123456789-F0123456789/download/fixture.png'
+  let downloads = 0
+  const send = (async (input, init) => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('files.info')) {
+      assert.equal(url.searchParams.get('file'), 'F0123456789')
+      return Response.json({ ok: true, file: {
+        id: 'F0123456789', name: '../fixture.png', size: bytes.length, url_private_download: destination,
+      } })
+    }
+    downloads++
+    assert.equal(url.origin, 'https://files.slack.com')
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer xoxb-attachment-fixture-token')
+    assert.equal(init?.redirect, 'error')
+    return new Response(bytes)
+  }) as typeof fetch
+  const file = await downloadSlackAttachment(connection, 'C0123456789', 'F0123456789', signal, send)
+  assert.equal(file.filename, 'slack-F0123456789-.._fixture.png')
+  assert.deepEqual([...Buffer.from(file.data, 'base64')], [...bytes])
+  destination = 'https://untrusted.example/files-pri/token-destination'
+  await assert.rejects(downloadSlackAttachment(connection, 'C0123456789', 'F0123456789', signal, send), /Unrecognized/)
+  assert.equal(downloads, 1)
+})
+
+test('Slack file upload sends authorized bytes to the reservation and completes only in the selected thread', async () => {
+  const { slackConnection, uploadSlackAttachment } = await import('../apps/control/slack.ts')
+  const connection = slackConnection.parse({
+    channels: ['C0123456789'],
+    doppler: { token: 'dp.st.attachment-fixture', project: 'openborg', config: 'prod', secret: 'SLACK_TOKEN' },
+  })
+  const calls: string[] = []
+  let failAt: string | undefined
+  const data = Buffer.from('fixture image content')
+  const send = (async (input, init) => {
+    const url = new URL(String(input))
+    calls.push(url.pathname)
+    assert.equal(init?.redirect, 'error')
+    if (url.hostname === 'api.doppler.com') {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer dp.st.attachment-fixture')
+      assert.equal(url.searchParams.get('name'), 'SLACK_TOKEN')
+      if (failAt === 'credential') throw new Error('Doppler unavailable')
+      return Response.json({ name: 'SLACK_TOKEN', value: { computed: 'xoxb-attachment-fixture-token' } })
+    }
+    if (url.hostname !== 'files.slack.com') {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer xoxb-attachment-fixture-token')
+    }
+    if (url.pathname.endsWith('getUploadURLExternal') && failAt === 'reserve') throw new Error('Network unavailable')
+    if (url.pathname.endsWith('completeUploadExternal') && failAt === 'complete') throw new Error('Network unavailable')
+    if (url.pathname.endsWith('completeUploadExternal') && failAt === 'rejected') return Response.json({ ok: false, error: 'invalid_auth' })
+    if (url.pathname.endsWith('completeUploadExternal') && failAt === 'internal') return Response.json({ ok: false, error: 'internal_error' })
+    if (url.pathname.endsWith('getUploadURLExternal')) {
+      assert.equal(new Headers(init?.headers).get('content-type'), 'application/x-www-form-urlencoded')
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(String(init?.body))), { filename: 'fixture.png', length: String(data.length) })
+      return Response.json({ ok: true, upload_url: 'https://files.slack.com/upload/v1/token', file_id: 'F0123456789' })
+    }
+    if (url.hostname === 'files.slack.com') {
+      if (failAt === 'transfer') throw new Error('Connection lost')
+      assert.equal(new Headers(init?.headers).get('authorization'), null)
+      assert.deepEqual(Buffer.from(init?.body as Uint8Array), data)
+      return new Response('ok')
+    }
+    assert.deepEqual(JSON.parse(String(init?.body)), {
+      files: [{ id: 'F0123456789', title: 'fixture.png' }], channel_id: 'C0123456789', thread_ts: '1795950000.000001',
+    })
+    return Response.json({ ok: true })
+  }) as typeof fetch
+  const upload = () => uploadSlackAttachment(connection, 'C0123456789', '1795950000.000001',
+    'fixture.png', data, AbortSignal.timeout(1000), send)
+  assert.equal(await upload(), 'sent')
+  const complete = '/api/files.completeUploadExternal'
+  assert.deepEqual(calls, ['/v3/configs/config/secret', '/api/files.getUploadURLExternal', '/upload/v1/token', complete])
+  for (const stage of ['credential', 'reserve', 'transfer']) {
+    calls.length = 0
+    failAt = stage
+    assert.equal(await upload(), 'failed')
+    assert.ok(!calls.includes(complete))
+  }
+  failAt = 'rejected'
+  assert.equal(await upload(), 'failed')
+  for (const stage of ['complete', 'internal']) {
+    failAt = stage
+    assert.equal(await upload(), 'uncertain')
+  }
+})
