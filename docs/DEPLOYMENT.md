@@ -18,6 +18,12 @@ For OpenRouter, use `OPENBORG_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1` 
 
 Set `OPENBORG_COMPATIBLE_MODEL` to provide a fallback when the endpoint’s model list is unavailable. Apply settings with `docker compose up -d api dispatcher`. Choose a model from the dropdown when creating or editing an agent. Compatible endpoints with `/models` can populate the dropdown, and a refresh icon requests a fresh list. Billing shows reported tokens and marks cost as unknown for this provider.
 
+## Browser add-ons
+
+Inside an agent’s desktop, take over and open Chromium’s Bookmark Manager. **OpenBorg add-ons** links to the official **ChatGPT** and **Claude in Chrome** store listings. The image supplies bookmarks, and installation requires accepting the vendor’s browser permissions in the selected profile. Playwright is already available through OpenBorg with your configured model.
+
+OpenAI documents using the ChatGPT extension from ChatGPT on the web with `@Chrome`. Anthropic's documented installation uses Google Chrome and a Claude account. The default agent image uses Debian Chromium, so check the vendor’s supported browser, plan, and workspace settings before installing. Enable an extension only on profiles whose tabs and site data it should access. [ChatGPT extension setup](https://learn.chatgpt.com/docs/chrome-extension) · [Claude in Chrome setup](https://support.claude.com/en/articles/12012173-get-started-with-claude-in-chrome)
+
 ## Monitoring connectors
 
 Add the credential type in **Vault**, enter its allowed resource IDs, and choose a token or Doppler reference. Use **Test connection** to verify the first resource, then grant access to the agents that need it. The same grants apply to interactive tasks and automations.

@@ -14,5 +14,6 @@ WORKDIR /opt/openborg
 RUN npm install --no-save --omit=dev playwright-core@1.65.1 \
     && ln -s /opt/openborg/node_modules/.bin/playwright-core /usr/local/bin/playwright
 COPY infrastructure/agent-image/desktop.sh infrastructure/agent-image/browser.mjs infrastructure/agent-image/workspace-files.mjs ./
+COPY infrastructure/agent-image/browser-addons.json /etc/chromium/policies/managed/openborg-addons.json
 USER borgdesk
 ENTRYPOINT ["tini", "--", "/opt/openborg/desktop.sh"]

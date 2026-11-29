@@ -34,6 +34,11 @@ jobs:
           '
       - name: Test the workspace in Chromium
         run: node --env-file=.env --test tests/browser.test.mjs
+      - name: Verify official add-on bookmarks in the guest browser
+        run: >-
+          docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges
+          --security-opt seccomp=infrastructure/agent-image/chromium-seccomp.json -e HOME=/home/borgdesk
+          --entrypoint node openborg-agent:local --input-type=module < tests/browser-addons.mjs
       - name: Test Linux desktop takeover in the native client
         run: |
           npm --prefix apps/desktop ci

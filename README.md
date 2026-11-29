@@ -28,6 +28,7 @@ Ask your agent to research a site and save a report. Follow along in the live de
 - **Hands-on whenever you need it.** Switch between watch-only and private keyboard and mouse takeover. Open an interactive shell from the same workspace. On phones, expand the remote desktop and use the touch keyboard.
 - **Hand off files.** Upload inputs or download reports through **Files** in the agent workspace. Each agent keeps its own copies.
 - **Choose the model per agent.** Use Claude Opus or Sonnet, eligible GPT and Codex models, Grok, or Gemini. They can use bundled Playwright, desktop input, screenshots, and a bounded shell. [Claude models](https://platform.claude.com/docs/en/models/overview) · [OpenAI models](https://developers.openai.com/api/docs/models) · [Grok models](https://docs.x.ai/developers/models) · [Gemini models](https://aistudio.google.com/docs/models)
+- **Find the official browser add-ons.** The agent browser’s **OpenBorg add-ons** bookmark folder includes ChatGPT and Claude in Chrome. Install and authorize them within a supported browser profile. [Browser add-ons](docs/DEPLOYMENT.md#browser-add-ons)
 - **Host it yourself.** Run on your laptop or a Linux server with Docker Compose. Your agent computers, browser state, files, and conversation history stay on your host. The configured model API processes task messages and tool results.
 
 | Live desktop takeover | Remote terminal |

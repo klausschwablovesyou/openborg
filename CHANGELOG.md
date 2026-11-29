@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.16.1
+
+- Added the official ChatGPT and Claude in Chrome store links to the agent browser’s **OpenBorg add-ons** bookmarks.
+
 ## 0.16.0
 
 - Replaced free-text model entry with provider-backed dropdowns in agent creation and model settings. Catalogs refresh automatically and can be refreshed from the picker.

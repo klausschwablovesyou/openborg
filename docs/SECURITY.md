@@ -34,6 +34,8 @@ Custom MCP requires an owner-configured endpoint allowlist and HTTPS. The broker
 
 ## Operations
 
+The browser image provides bookmarks to official extension listings. Extensions installed by the owner run in the selected profile with the permissions approved during installation. An extension can access site data according to those permissions.
+
 Workspace transfers use owner-authenticated routes and are scoped to one running agent. Downloads are regular top-level files served as attachments. The guest helper refuses symbolic links and overwrites and bounds transfer size. Uploaded files are untrusted agent inputs.
 
 The desktop preview accepts HTTPS servers and loopback HTTP for local Docker. The workspace gets a sandboxed Chromium renderer with no Node.js access or launcher bridge. Navigation is restricted to the configured origin, pop-ups and device permissions are denied, and TLS certificate errors use Chromium defaults. Accessing an OpenBorg server through the desktop app still requires trusting that server.

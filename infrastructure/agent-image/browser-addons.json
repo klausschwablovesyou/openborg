@@ -1,0 +1,13 @@
+{
+  "ManagedBookmarks": [
+    { "toplevel_name": "OpenBorg add-ons" },
+    {
+      "name": "ChatGPT",
+      "url": "https://chromewebstore.google.com/detail/chatgpt/hehggadaopoacecdllhhajmbjkdcmajg"
+    },
+    {
+      "name": "Claude in Chrome",
+      "url": "https://chromewebstore.google.com/detail/claude/fcoeoabgfenejglbffodgkkbkcdhcgfn"
+    }
+  ]
+}
