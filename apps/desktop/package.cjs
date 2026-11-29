@@ -3,7 +3,9 @@
 function packageConfig(platform, signed, env) {
   if (!signed) return platform === 'darwin' ? { mac: { identity: '-', notarize: false } } : {}
   const required = platform === 'darwin'
-    ? ['CSC_LINK', 'CSC_KEY_PASSWORD', 'APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER']
+    ? ['CSC_LINK', 'CSC_KEY_PASSWORD', ...(env.APPLE_ID || env.APPLE_APP_SPECIFIC_PASSWORD
+      ? ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID']
+      : ['APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'])]
     : platform === 'win32'
       ? ['AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'OPENBORG_WIN_PUBLISHER',
         'OPENBORG_WIN_ENDPOINT', 'OPENBORG_WIN_SIGNING_ACCOUNT', 'OPENBORG_WIN_CERTIFICATE_PROFILE']

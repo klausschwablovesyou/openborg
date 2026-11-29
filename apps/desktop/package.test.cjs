@@ -15,4 +15,10 @@ test('signed release packaging fails closed when credentials are absent', () => 
   assert.deepEqual(packageConfig('darwin', true, {
     CSC_LINK: 'fixture', CSC_KEY_PASSWORD: 'fixture', APPLE_API_KEY: 'fixture', APPLE_API_KEY_ID: 'fixture', APPLE_API_ISSUER: 'fixture',
   }), { forceCodeSigning: true, mac: { notarize: true }, dmg: { sign: true } })
+  const passwordSettings = {
+    CSC_LINK: 'fixture', CSC_KEY_PASSWORD: 'fixture', APPLE_ID: 'fixture', APPLE_APP_SPECIFIC_PASSWORD: 'fixture',
+  }
+  assert.throws(() => packageConfig('darwin', true, passwordSettings), /APPLE_TEAM_ID/)
+  assert.deepEqual(packageConfig('darwin', true, { ...passwordSettings, APPLE_TEAM_ID: 'fixture' }),
+    { forceCodeSigning: true, mac: { notarize: true }, dmg: { sign: true } })
 })

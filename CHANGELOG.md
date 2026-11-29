@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prevented iPhone Safari's automatic zoom when the owner focuses a form field.
+- Added a macOS-only signing rehearsal with Apple ID notarization support and staple verification for the DMG.
 - Added terminal reconnect and verified desktop and terminal reconnect in the native client test.
 - Added native Linux ARM64 installation and sandboxed Chromium checks to the release rehearsal.
 - Pinned the base, database, and ingress container images by digest.

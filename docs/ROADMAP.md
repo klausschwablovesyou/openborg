@@ -48,7 +48,7 @@ The first vertical slice is available through Docker Compose. The checklist belo
 
 ## 1.0 sign-off
 
-- Verify a fresh local install and the pinned Compose upgrade and rollback rehearsal.
+- Fresh local ARM64 installation, full Ubuntu VM reboot, and the pinned Compose upgrade and rollback passed. A scheduled occurrence completed once after reboot and reused its original browser session and workspace.
 - Provision a disposable Droplet and EC2 host. Verify HTTPS, a scheduled run across a host reboot, and promotion of a restored instance.
 - Run live Claude and OpenAI concurrently. Repeat Doppler and OpenBao tests with the pilot deployment, then complete the approved Sheets and Slack workflow on dedicated resources.
-- Build and verify signed installers. Exercise watch, takeover, reconnect, and passkey sign-in on supported desktop platforms and physical iOS and Android devices.
+- The packaged macOS preview passed watch, takeover, and desktop and terminal reconnect against a Linux worker. The iPhone simulator passed Safari sign-in, viewing, and takeover. Verify signed installers, native passkeys, and physical iOS and Android devices.

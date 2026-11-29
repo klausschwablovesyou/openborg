@@ -324,7 +324,10 @@ test('WebKit phone viewport can watch, take over, and use the live Linux compute
   t.after(() => browser.close())
   const phone = await browser.newPage(devices['iPhone 13'])
   await phone.goto(origin)
-  await phone.getByLabel('Owner password').fill(ownerPassword)
+  const password = phone.getByLabel('Owner password')
+  assert.ok(await password.evaluate(node => parseFloat(getComputedStyle(node).fontSize) >= 16),
+    'Safari should leave the page scale unchanged when the password field receives focus')
+  await password.fill(ownerPassword)
   await phone.getByRole('button', { name: 'Sign in', exact: true }).tap()
   await phone.getByRole('navigation', { name: 'Agents' }).getByRole('button', { name: new RegExp(name) }).tap()
   const computer = phone.getByRole('region', { name: 'Agent computer' })
