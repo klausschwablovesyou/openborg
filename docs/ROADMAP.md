@@ -1,0 +1,43 @@
+# Implementation roadmap
+
+Work starts after architecture approval. Measure success through the normal web and Compose entry points.
+
+## 1. Remote computer
+
+1. Stand up Compose with the web/API, runtime manager and PostgreSQL. Add single-owner bootstrap login, migrations, health checks and session authentication. Use the same images for local and VPS deployments.
+2. Add create, start, stop, restart, readiness, and recovery for one worker per agent. Build the Debian/XFCE image and mount persistent home, workspace, and profile volumes. Add an interactive xterm.js PTY over a gated WebSocket.
+3. Start headed Chromium and display the desktop through noVNC. Implement selectable desktop resolution, screenshot capture, observation and input leases. Keep guest ports private.
+
+**Acceptance:** On local Docker and a fresh Linux VPS, create a computer, use the desktop and terminal, create a file and sign in to a controlled website, and verify both survive stop, restart and host reboot. Reject unauthenticated streams and unexpected WebSocket origins. Exercise the image on Linux amd64 and Docker Desktop arm64, including Chromium sandbox behavior. Record connection time, input-to-frame latency, CPU and memory with one and two viewers on the pilot host. Start with a provisional p95 input-to-frame target of 250 ms at 80 ms round-trip network latency for routine browser and terminal interactions. Compare Selkies on the same workload if noVNC misses the target.
+
+## 2. Claude vertical slice
+
+1. Spike the Agent SDK with a minimal environment and an explicit tool set. Verify native tool denial, provider-key custody, abort and sanitized event delivery. Switch to a direct Messages API adapter if the SDK fails those checks.
+2. Wire persistent conversations and runs, live events, history, bounded worker tools and cancellation. Add navigation and page inspection against the selected profile. Expose desktop screenshots, pointer coordinates, clicks, typing and key combinations so the agent can drive visible applications across the full desktop.
+3. Exercise takeover during a run and resume from durable history. Expose task status, failures and artifacts in the agent workspace.
+
+**Acceptance:** Create an agent → launch its remote computer → watch its desktop → ask Claude to open a controlled website and save a factual result to the workspace → observe Chromium and verify the result in the desktop, run history, and filesystem. Have Claude operate an XFCE application through desktop input and verify its visible state change. Repeat with the browser tab closed and reconnect to the live or completed run. Use a narrow live-provider smoke test and a controlled deterministic end-to-end test in CI.
+
+## 3. Multiple agents, profiles, and vault
+
+1. Add concurrent agents, per-agent settings and permissions, persisted memory, independent profiles and filesystem access with upload/download. Add named profiles, task and schedule profile bindings, and safe profile switching.
+2. Add OpenAI and then xAI, Gemini and OpenAI-compatible adapters. Exercise distinct providers concurrently against two worker computers.
+3. Implement encrypted storage, grants, revocation, and audit trails. Ship brokered provider API keys and scoped website use first. Extend the vault to SSH keys, environment variables, OAuth credentials and secure notes with the appropriate access rules. Share records through scoped grants. Add Doppler references with connect, test, use, rotation, and revocation flows.
+
+**Acceptance:** Two live agents using different model providers have distinct browser state and workspaces, even against the same origin. Switching named profiles within an agent preserves both sessions. Changing or revoking a grant affects the next request. An injected web instruction cannot grant access to credentials or another agent's browser.
+
+## 4. Automations
+
+1. Add manual, cron, one-time, and signed webhook triggers. Persist schedules and use a unique occurrence key, time zone, and explicit missed-run policy.
+2. Implement retries, dispatch leases, failure history, conditions, pause/resume, cancellation, and an outbox for notifications.
+3. Verify recovery from API, dispatcher, and database interruptions. Surface unknown side effects to the operator and require an explicit retry for ambiguous actions.
+4. Ship the initial operations for the [first-class connectors](ARCHITECTURE.md#vault-connectors-and-mcp), starting with the monitoring/reporting and Workspace read paths. Add Slack notifications and approved email, spreadsheet, calendar, and Slack writes. Ship custom remote MCP configuration and grants first, followed by sandboxed stdio support.
+
+**Acceptance:** Schedule recurring work in a named browser profile, close the browser, and return to the result and its notification. Restart the host across a scheduled occurrence and verify recovery, profile continuity, and duplicate prevention. Demonstrate a workflow that reads a connected service, writes to an explicitly authorized spreadsheet range, and sends a summary to an allowed Slack channel. Verify each connector’s scope and revocation and test custom MCP grant enforcement with a controlled server.
+
+## 5. Release and production readiness
+
+- Ship a documented Compose install and the single-command Droplet and EC2 installers. Test provisioning, repeat deployment, readiness reporting, and upgrade behavior on fresh accounts and on existing installations. App Platform and Fargate remain separately evaluated deployment paths.
+- Ship a desktop launcher for the existing web workspace. Verify desktop viewing, full keyboard and pointer takeover, scaling, reconnect, and authentication on macOS, Linux, and Windows for remote servers and supported local Docker setups. Publish signed, prebuilt installers and checksums from a tagged GitHub Actions release workflow.
+- Validate disk quota enforcement, outbound network restrictions, provider and vault redaction, audit retention, emergency stop, load with concurrent workers, and recovery behavior.
+- Add release CI with pinned images, multi-architecture checks for supported targets, migration verification, dependency license checks, and automated install smoke tests. Document HTTPS, health checks, structured logs, backup/restore, upgrades and rollback. Restore a database, browser profile, workspace and vault onto a fresh host before release.

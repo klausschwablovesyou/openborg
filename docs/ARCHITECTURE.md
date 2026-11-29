@@ -1,0 +1,110 @@
+# Architecture proposal
+
+**Status:** Pending approval. Build a small TypeScript control plane around a persistent Docker computer. Reuse desktop, terminal, browser, database, and provider tooling as dependencies. [Upstream research](research/EXISTING_PROJECTS.md)
+
+## Services and boundaries
+
+```text
+Browser -- HTTPS / WSS --> Caddy --> API + React web app
+                                       |           |
+                                   PostgreSQL      | owner console / lifecycle
+                                       |           |
+                                  Run dispatcher   |
+                                  + model adapters |
+                                       |           |
+                                       v           v
+                                   Runtime manager ---- Docker API
+                                       |
+                        +--------------+-------------+
+                        |                            |
+                   Agent A container            Agent B container
+                   XFCE / Chromium              XFCE / Chromium
+                   PTY / workspace              PTY / workspace
+                   Agent A volumes              Agent B volumes
+```
+
+- **Web and API.** React, TypeScript, Vite, Tailwind, noVNC, and xterm.js. Serve the production bundle with a Fastify API under one origin. REST handles configuration and run creation. WebSockets carry desktop and PTY streams, and a reconnectable event stream reads durable run events. Fastify covers the initial routing and validation needs with fewer framework layers than NestJS. Add UI primitives as screens need them.
+- **Run dispatcher.** A separate service role in the same TypeScript application claims runs, calls model adapters, and requests scoped guest operations. Store run status, transcripts, durable event sequences, schedule definitions, and audit records in PostgreSQL. Use explicit SQL migrations and transactions. Start with one dispatcher and a PostgreSQL queue so run creation and persistence share a transaction. Add Redis/BullMQ only when measured contention, throughput, or delayed-job requirements justify the extra state store. [PostgreSQL row locking](https://www.postgresql.org/docs/current/sql-select.html)
+- **Runtime manager.** A private service is the sole Docker API client. The API can request lifecycle and owner console operations, the dispatcher can request agent-scoped tools, and the two callers have distinct service credentials. Derive container and volume names from validated agent IDs. Use approved worker image digests and fixed network, mount, and resource policies. The manager provides lifecycle, PTY, desktop stream, and scoped execution/file/browser access. Sandbox code receives no manager or service credentials. Any host-side relay starts a fixed guest helper or reaches a bounded endpoint through a private channel. User text is data passed to guest processes and stays out of host shell commands.
+- **Agent computer.** A dedicated Debian-based container runs XFCE on X11, TigerVNC/Xvnc, headed Chromium, Git, and a non-root shell. The home, workspace, and Chromium profile data live in named volumes assigned to that agent. Disposable system layers come from a pinned image. Use user-level package installs in the persistent home or workspace. System packages and repeatable desktop changes come from an operator-built image.
+
+Use `apps/web`, `apps/control`, `apps/runtime-manager`, and `infrastructure/agent-image` initially. Keep shared types and adapters with their callers until a second consumer makes extraction worthwhile.
+
+## Desktop and browser
+
+| Option | Fit for OpenBorg | Decision |
+| --- | --- | --- |
+| XFCE on X11 | Desktop session and applications. Can run over either streaming stack. | Use as the initial desktop. [XFCE documentation](https://docs.xfce.org/) |
+| TigerVNC/Xvnc + noVNC | RFB desktop via one authenticated WebSocket. Xvnc supplies the virtual X display, and noVNC renders it and supports keyboard and mouse. UI workloads fit an initial pilot. Video, audio, and high-latency responsiveness need measurement. | Start here. Evaluate a private websockify bridge if needed for RFB transport. [TigerVNC](https://github.com/TigerVNC/tigervnc) · [noVNC](https://github.com/noVNC/noVNC) · [websockify](https://github.com/noVNC/websockify) |
+| Selkies | Existing interactive media stack with WebRTC and WebSocket streaming modes. Evaluate encoder CPU, image support, token integration and, in WebRTC mode, ICE/TURN and firewall behavior. Pin a specific upstream image or build when testing. | Evaluate if the first deployment misses desktop targets or needs audio or high-motion video. [Streaming modes](https://github.com/selkies-project/selkies/blob/main/crates/selkies/README.md) · [Firewall notes](https://github.com/selkies-project/selkies/blob/main/docs/firewall.md) |
+| Other WebRTC deployments | Low-latency media and data channels with signaling, NAT traversal and sometimes relay capacity. | Use an existing stack if the pilot shows a need for WebRTC. |
+
+Expose only the application origin. The gateway authenticates each stream, checks origin and ownership, resolves the agent internally, and limits connections. Use server-enforced view-only observation and an expiring exclusive input lease. Takeover waits for acknowledgement that agent actions are quiescent. End control streams on lease expiry or logout and return to observation. During secret entry suppress model screenshots, browser actions, and desktop observers. For the initial slice, terminate the active turn if it cannot pause safely. Resume from durable history as a new turn. If a running tool or its descendants cannot be quiesced, require an explicit stop or restart before handing out input control.
+
+Launch headed Chromium on the same display the operator sees. Give each agent at least one persistent browser data directory. Add named profiles under each agent with **separate Chromium user data directories**, so cookies, identity sessions, local storage, and preferences stay separate even within one agent. Bind each run or schedule to a profile ID. Start with one active profile per agent and allow concurrent browsers across agents. Switch profiles only between active runs after closing the old process. Verify that both profiles survive switches and restarts. Enable Playwright and CDP on the selected Debian Chromium build against the visible browser. Keep CDP private to the worker and preserve the Chromium sandbox. [Playwright browser API](https://playwright.dev/docs/api/class-browsertype#browser-type-connect-over-cdp) · [Chrome debugging and data directories](https://developer.chrome.com/blog/remote-debugging-port)
+
+## Claude and other models
+
+Keep normalized run events, artifact references, cancellation, approvals, and app history in OpenBorg. Save vendor session IDs as optional continuation data. The adapter receives approved tool descriptions and requests enforcement through the dispatcher.
+
+| Execution option | Evaluation |
+| --- | --- |
+| Claude Agent SDK for TypeScript | Structured streaming and sessions, custom tools, programmatic approval hooks, and cancellation integration. It still runs a Claude Code subprocess. Pin the SDK and isolate the process from agent mounts and host tools. Use the documented API authentication path and an allowlist of OpenBorg tools. [SDK overview](https://code.claude.com/docs/en/agent-sdk/overview) · [Permissions](https://code.claude.com/docs/en/agent-sdk/permissions) · [Hosting](https://code.claude.com/docs/en/agent-sdk/hosting) |
+| Headless Claude Code CLI | Documented JSON streaming and session resume. Subprocess framing, permission plumbing, cleanup, and version changes become application concerns. Useful as an adapter or diagnostic path if a concrete need emerges. [Programmatic CLI](https://code.claude.com/docs/en/headless) |
+| Anthropic Messages API | Direct tool calls provide tight control over permissions and credential custody. OpenBorg would own the tool loop, token/context management, and session reconstruction. Use this path if the SDK integration cannot pass the isolation or cancellation gate. [Messages API](https://platform.claude.com/docs/en/api/messages/create) |
+
+Recommend a short SDK gate first. Run it in the trusted dispatcher, with a minimal environment and only explicit OpenBorg tools. Test that native shell, file access, implicit project settings, and unconfigured MCP are unavailable. Test reconnect, tool denial, and abort against the pinned version. Provider keys stay outside the guest. The tool runtime returns sanitized observations to the adapter.
+
+| Provider path | Proposed sequencing |
+| --- | --- |
+| Anthropic | Claude Agent SDK or Messages API with an Anthropic API key, first slice. |
+| OpenAI GPT and Codex | Add OpenAI API models, including eligible Codex models where exposed by the API. Evaluate a separate Codex CLI adapter for features that need its harness. [OpenAI API authentication](https://platform.openai.com/docs/api-reference/authentication) · [Codex authentication](https://developers.openai.com/codex/auth) |
+| xAI, Google Gemini | Use the respective public APIs and supported keys. Evaluate Gemini CLI as a separate execution adapter only if the API integration leaves a material gap. [Gemini CLI](https://developers.google.com/gemini-code-assist/docs/gemini-cli) [xAI API](https://docs.x.ai/developers/rest-api-reference/inference/responses) · [Gemini keys](https://ai.google.dev/gemini-api/docs/api-key) |
+| OpenAI-compatible, OpenRouter, Ollama | Add a configured endpoint with per-provider capability checks for tools and streaming. Test OpenRouter with documented keys and Ollama against an operator-configured private endpoint. [OpenRouter auth](https://openrouter.ai/docs/api/reference/authentication) · [Ollama API](https://docs.ollama.com/api/introduction) |
+
+Configure providers and models per agent, with an optional task override. Model fallback, rate-limit-aware and cost-aware routing, detailed usage budgets, reasoning controls, and context compaction follow the MVP. Enforce initial run time, turn, and output limits from the first slice.
+
+## Persistence and background work
+
+API writes an immutable configuration snapshot for each run, referencing mutable grants by ID so permission checks use current grants. Maintain desired and observed computer state and reconcile owned containers after process or host restarts. Separate lifecycle and run state. Serialize agent runs with a durable lease while different agents run concurrently. Fence late results by attempt ID. Queue recovery flags interrupted actions with uncertain side effects for operator review. Retry bounded and classified transient failures with backoff. Preserve event and artifact references across reconnects.
+
+Schedule creation and run insertion use one transaction per occurrence with a unique key. Define time zone, daylight-saving and missed-run rules. Webhook delivery is authenticated and deduplicated. Paused schedules stop creating work. Cancellation closes the tool lease and stops the active run. A separate outbox handles configured notifications and their delivery retries. Store artifacts in per-agent storage and retain metadata in PostgreSQL.
+
+## Deployment
+
+| Target | Shape |
+| --- | --- |
+| Local Docker / existing Linux server | Same Compose services and named volumes. Local binds to loopback. A server exposes HTTPS through Caddy and retains worker ports internally. Validate Linux amd64 first and Docker Desktop on arm64 as an early gate. |
+| DigitalOcean Droplet / AWS EC2 | Proposed one-command interface, such as `openborg deploy droplet` or `openborg deploy ec2`. The operator authenticates with the cloud provider, then a release wrapper provisions the VM, firewall, and persistent storage, bootstraps a pinned Compose release, waits for health and reports the secure setup URL. Retries converge on the same named resources. Configure DNS and credentials through documented mechanisms. [Droplet CLI](https://docs.digitalocean.com/reference/doctl/reference/compute/droplet/create/) · [EC2 user data](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/user-data.html) |
+| DigitalOcean App Platform | Possible control-plane host with external PostgreSQL and a separate worker VM on a private authenticated channel. App instance storage is ephemeral and the platform deployment does not supply the agent Docker host. Validate WebSocket ingress and private routing before support. [App Platform limits](https://docs.digitalocean.com/products/app-platform/details/limits/) |
+| ECS Fargate | Possible control-plane host with remote VM workers, or a separate runtime adapter that creates one ECS task per agent. Validate task IAM, private ingress, Chromium sandboxing, EFS profile persistence, and single-writer access. Fargate restricts privileged containers and Docker-in-Docker, so the latter design needs ECS task lifecycle APIs. [Fargate restrictions](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-security-considerations.html) · [ECS EFS storage](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/efs-volumes.html) |
+
+Phase 1 delivers Compose. The MVP release adds the single-command Droplet and EC2 paths around that Compose stack. Reuse pinned release artifacts and explicitly document how to back up, restore, and upgrade database, workspaces, browser profiles, and the vault key.
+
+## Desktop clients
+
+Use a thin Tauri desktop client for macOS, Linux, and Windows. The launcher opens the existing React workspace at a saved OpenBorg server URL, including local Compose on supported hosts. Load the workspace from its server origin so the same session and WebSocket policies apply. Grant no native IPC privileges to remote workspace content. Use the same authenticated remote desktop and terminal APIs and noVNC renderer in the browser and native client, with server-enforced observation and takeover in both. Use the OS browser for sign-in if the authorization flow requires it. Validate WebSocket, input, clipboard policy, display scaling, and session behavior across bundled WebViews before committing to Tauri. Consider Electron if WebView compatibility prevents feature parity. Build platform installers in GitHub Actions and publish signed artifacts and checksums through GitHub Releases. [Tauri GitHub Actions](https://v2.tauri.app/distribute/pipelines/github/)
+
+## Vault, connectors, and MCP
+
+Keep a credential record with version, type, allowed actions and destination, per-agent grants, and either encrypted local secret material or a Doppler project/config/secret reference. Treat the built-in vault as the default and Doppler as a supported backend for shared credentials. Resolve a reference at use time inside the broker using a narrowly scoped read-only service token, and keep bootstrap tokens in the local encrypted vault. Audit actor, reference, action, and result. [Doppler service tokens](https://docs.doppler.com/docs/service-tokens)
+
+First-class integrations use provider APIs through typed, provider-specific operations. Each connection has an operator-managed account, resource selectors and grant list. The broker holds OAuth refresh tokens, API keys, and Slack installation credentials. Tools receive scoped data responses and resource IDs. Begin with these actions.
+
+| Integration | Initial operations |
+| --- | --- |
+| DigitalOcean | List scoped Droplets and retrieve Monitoring metrics. Cloud provisioning uses the operator's CLI identity separately. [Monitoring API](https://docs.digitalocean.com/products/monitoring/reference/api/) |
+| Cloudflare | Read selected zone data and traffic analytics with a zone-scoped token. [API tokens](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) · [Analytics API](https://developers.cloudflare.com/analytics/graphql-api/) |
+| New Relic | Run bounded NRQL queries against selected accounts via NerdGraph. [NerdGraph NRQL](https://docs.newrelic.com/docs/apis/nerdgraph/examples/nerdgraph-nrql-tutorial/) |
+| Google Analytics | Read GA4 reports for selected properties. [Analytics Data API](https://developers.google.com/analytics/devguides/reporting/data/v1/basics) |
+| Google AdSense | Read account and earnings reports. [AdSense Management API](https://developers.google.com/adsense/management/reference/rest/) |
+| Google Search Console | Read Search Analytics and inspect URLs for granted properties. [Search Console API](https://developers.google.com/webmaster-tools/v1/api_reference_index) |
+| Gmail | Search and read approved mail, prepare drafts, and send only under an explicit outbound policy. [Gmail OAuth scopes](https://developers.google.com/workspace/gmail/api/auth/scopes) |
+| Google Sheets | Read named spreadsheets and update granted ranges with write permission. [Sheets OAuth scopes](https://developers.google.com/workspace/sheets/api/scopes) |
+| Google Drive | List or read selected files and folders within the granted scope. Prefer per-file access where the workflow permits. [Drive OAuth scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) |
+| Google Calendar | Read availability and events on selected calendars. Grant event creation separately. [Calendar OAuth scopes](https://developers.google.com/workspace/calendar/api/auth) |
+| Slack | Read granted conversations and send messages or notifications to explicitly allowed channels. [Slack OAuth](https://docs.slack.dev/authentication/installing-with-oauth/) · [Posting API](https://docs.slack.dev/reference/methods/chat.postMessage/) |
+
+Use per-integration OAuth scopes and resource restrictions. Validate Google OAuth client setup, consent, and applicable verification or restricted-scope requirements for self-hosting operators before declaring support. Put external sends, sharing, and writes behind explicit policy. Connector output is untrusted content.
+
+Support owner-configured remote MCP over Streamable HTTP first, and stdio inside a sandbox for approved packages that require it. Discover tools for review and require a grant per agent and tool before exposing them. Apply timeout, input/output validation, egress policy, credential scoping, and audit at the same boundary as first-party tools. Changes to a server's tool contract require review before enabling the changed tool. [MCP transports](https://modelcontextprotocol.io/specification/latest/basic/transports) · [MCP security guidance](https://modelcontextprotocol.io/docs/draft/tutorials/security/security_best_practices)
