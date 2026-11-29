@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true && "${OPENBORG_TEST_RUNNER:-}" == github-hosted && -n "${RUNNER_TEMP:-}" ]] || exit 2
+
+root=$(pwd)
+prior="$RUNNER_TEMP/openborg-prior"
+snapshot="$RUNNER_TEMP/openborg-before-upgrade"
+state="$RUNNER_TEMP/openborg-upgrade-state.json"
+baseline=6f9dcafde64d2a51160580707ccf1a40b3412374
+mkdir "$prior"
+git fetch --no-tags --depth 1 origin "$baseline"
+git archive "$baseline" | tar -x -C "$prior"
+
+# shellcheck source=infrastructure/deployment/local-env.sh
+. infrastructure/deployment/local-env.sh
+compose_args=(-f docker-compose.yml -f tests/compose.yml)
+(
+  cd "$prior"
+  initialize_local_env
+  docker compose "${compose_args[@]}" up --build -d --wait
+  node --env-file=.env "$root/tests/release-drill.mjs" seed "$state"
+  docker compose stop api dispatcher runtime
+  bin/openborg backup "$snapshot"
+)
+install -m 0600 "$prior/.env" .env
+docker compose "${compose_args[@]}" up --build -d --wait
+node --env-file=.env tests/release-drill.mjs verify "$state"
+
+# Rollback is destructive only inside this disposable runner. Use the pre-upgrade data on the old code.
+docker compose stop api dispatcher runtime
+agent=$(node -p 'require(process.argv[1]).agent' "$state")
+docker rm "openborg-agent-$agent"
+docker volume rm "openborg-home-$agent" "openborg-workspace-$agent"
+docker compose "${compose_args[@]}" down -v
+cd "$prior"
+docker compose up -d --wait db
+bin/openborg restore "$snapshot"
+docker compose "${compose_args[@]}" up --build -d --wait
+node --env-file=.env "$root/tests/release-drill.mjs" verify "$state"

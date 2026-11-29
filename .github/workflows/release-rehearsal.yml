@@ -1,0 +1,31 @@
+name: Install, upgrade and rollback rehearsal
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-rehearsal.yml', 'tests/release-drill.*', 'bin/openborg', 'infrastructure/deployment/**']
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - name: Exercise a pinned previous release and rollback
+        env:
+          OPENBORG_TEST_RUNNER: ${{ runner.environment }}
+        run: bash tests/release-drill.sh
+      - name: Collect recovery diagnostics
+        if: failure()
+        run: |
+          for checkout in . "$RUNNER_TEMP/openborg-prior"; do
+            if [[ -f "$checkout/.env" ]]; then
+              (cd "$checkout" && docker compose ps -a && docker compose logs --tail=50)
+            fi
+          done

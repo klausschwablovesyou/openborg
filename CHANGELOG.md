@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a release rehearsal that upgrades a populated installation and restores its pre-upgrade backup on the original commit.
+
 ## 0.25.0
 
 - Added a signed desktop release workflow for macOS, Windows, and Linux. Publication verifies the platform signatures and requires green core CI on the same commit.

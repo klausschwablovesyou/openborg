@@ -158,6 +158,11 @@ Restore validates checksums before writing and requires an empty application dat
 
 ## Upgrade a VM
 
-After taking a backup, fetch and check out the published commit you intend to run, then rebuild the same Compose services with the same ingress configuration. Existing `.env`, database, home, and workspace volumes remain in place. Agents pick up a new guest image when restarted.
+Record the current commit and take a backup before deploying. Fetch and check out the published commit you intend to run, then rebuild the same Compose services with the same ingress configuration. Existing `.env`, database, home, and workspace volumes remain in place. Agents pick up a new guest image when restarted.
 
 If you upgrade from a version without **Files**, restart each running agent to install the workspace transfer helper. The existing workspace and Chromium profile remain attached.
+
+
+For a backup-based rollback, stop the upgraded instance and keep its volumes intact. Restore the pre-upgrade backup and original vault key on a clean deployment of the recorded commit. Verify owner sign-in, an existing browser session, an agent file, and a vault connection before switching traffic back. Changes made after the backup remain on the upgraded deployment until you recover them separately.
+
+The **Install, upgrade and rollback rehearsal** GitHub workflow seeds an agent on a pinned previous commit, verifies its workspace after migration, and repeats the check after restoring the pre-upgrade backup on the old commit.
