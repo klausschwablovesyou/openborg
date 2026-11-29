@@ -16,6 +16,7 @@ const labels = {
   google_analytics: googleServices.google_analytics.name,
   google_adsense: googleServices.google_adsense.name,
   google_search_console: googleServices.google_search_console.name,
+  mcp: 'Custom MCP tool',
   api_key: 'API key',
   website_login: 'Website login',
   ssh_key: 'SSH key',
@@ -24,11 +25,12 @@ const labels = {
   secure_note: 'Secure note',
 }
 type Kind = keyof typeof labels
+type MCPTool = { name: string; description?: string; inputSchema: object; outputSchema?: object; fingerprint: string }
 type Agent = { id: string; name: string }
 type Vault = {
   enabled: boolean
   credentials: {
-    id: string; name: string; kind: Kind; metadata: { repositories?: string[]; channels?: string[]; resources?: string[]; source?: 'vault' | 'doppler' }; revoked_at: string | null; grants: string[]
+    id: string; name: string; kind: Kind; metadata: { repositories?: string[]; channels?: string[]; resources?: string[]; tool?: string; source?: 'vault' | 'doppler' }; revoked_at: string | null; grants: string[]
   }[]
   audit: { id: string; name: string; action: string; detail: string; agent: string; created_at: string }[]
 }
@@ -44,8 +46,11 @@ export function Vault({ agents, close, request }: {
   const [verified, setVerified] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [mcpTools, setMcpTools] = useState<MCPTool[]>()
+  const [selectedMcp, setSelectedMcp] = useState('')
   const cloud = isCloudKind(kind) ? cloudServices[kind] : undefined
   const google = isGoogleKind(kind) ? googleServices[kind] : undefined
+  const tool = mcpTools?.find(item => item.name === selectedMcp)
   const refresh = async () => setVault(await request<Vault>('/vault'))
   useEffect(() => {
     dialog.current?.showModal()
@@ -88,9 +93,13 @@ export function Vault({ agents, close, request }: {
         resources: get('resources').split(/\r?\n/).map(value => value.trim()).filter(Boolean),
         allowModelProcessing: form.has('googleModelConsent'),
       },
+    } : kind === 'mcp' && tool ? {
+      mcp: { endpoint: get('mcpEndpoint'), token: get('mcpToken') || undefined, tool: tool.name, fingerprint: tool.fingerprint },
     } : { value: get('value') }
     void update(async () => {
       await request('/vault', { name: get('name'), kind, ...data })
+      setMcpTools(undefined)
+      setSelectedMcp('')
       setAdding(false)
     })
   }
@@ -105,7 +114,11 @@ export function Vault({ agents, close, request }: {
         {!adding && <div><button className="primary" onClick={() => setAdding(true)}>Add credential</button></div>}
         {adding && <form className="vault-form" onSubmit={add}>
           <label>Name<input name="name" maxLength={80} placeholder="Work GitHub" required /></label>
-          <label>Credential type<select aria-label="Credential type" value={kind} onChange={event => setKind(event.target.value as Kind)}>
+          <label>Credential type<select aria-label="Credential type" disabled={busy} value={kind} onChange={event => {
+            setKind(event.target.value as Kind)
+            setMcpTools(undefined)
+            setSelectedMcp('')
+          }}>
             {Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
           {kind === 'github_app' && <>
@@ -127,6 +140,26 @@ export function Vault({ agents, close, request }: {
             <label className="checkbox-label"><input type="checkbox" name="googleModelConsent" required />Allow granted agents’ model providers to process data from these resources for my tasks</label>
           </>}
           {kind === 'new_relic' && <label>Region<select name="region"><option value="US">US</option><option value="EU">EU</option></select></label>}
+          {kind === 'mcp' && <>
+            <label>Server URL<input type="url" name="mcpEndpoint" maxLength={500} placeholder="https://tools.example.com/mcp" required disabled={busy} onChange={() => setMcpTools(undefined)} /></label>
+            <label>Bearer token, if required<input type="password" name="mcpToken" maxLength={4000} autoComplete="off" disabled={busy} onChange={() => setMcpTools(undefined)} /></label>
+            <button type="button" disabled={busy} onClick={event => {
+              const form = new FormData(event.currentTarget.form!)
+              setSelectedMcp('')
+              setMcpTools(undefined)
+              void update(async () => setMcpTools(await request<MCPTool[]>('/vault/mcp/discover', {
+                endpoint: String(form.get('mcpEndpoint') ?? ''), token: form.get('mcpToken') || undefined,
+              })))
+            }}>Inspect tools</button>
+            {mcpTools?.length ? <label>Tool<select value={selectedMcp} onChange={event => setSelectedMcp(event.target.value)} required>
+              <option value="">Choose a tool</option>
+              {mcpTools.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
+            </select></label> : mcpTools && <p>No supported tools were found.</p>}
+            {tool && <details open className="mcp-contract"><summary>Tool contract</summary>
+              {tool.description && <p>{tool.description}</p>}
+              <pre>{JSON.stringify({ input: tool.inputSchema, output: tool.outputSchema }, null, 2)}</pre>
+            </details>}
+          </>}
           {kind === 'github_app' || kind === 'slack_bot' || cloud ? <>
             <label>Secret source<select value={source} onChange={event => setSource(event.target.value as 'vault' | 'doppler')}>
               <option value="vault">OpenBorg Vault</option><option value="doppler">Doppler</option>
@@ -140,8 +173,8 @@ export function Vault({ agents, close, request }: {
               ? <label>App private key<textarea name="privateKey" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>
               : kind === 'slack_bot' ? <label>Slack bot token<input type="password" name="botToken" autoComplete="off" maxLength={404} required /></label>
               : <label>API token<input type="password" name="cloudToken" autoComplete="off" maxLength={500} required /></label>}
-          </> : !google && <label>Secret value<textarea name="value" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>}
-          <div className="actions"><button type="button" onClick={() => setAdding(false)}>Cancel</button><button className="primary" disabled={busy}>Save credential</button></div>
+          </> : !google && kind !== 'mcp' && <label>Secret value<textarea name="value" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>}
+          <div className="actions"><button type="button" onClick={() => { setAdding(false); setMcpTools(undefined); setSelectedMcp('') }}>Cancel</button><button className="primary" disabled={busy || (kind === 'mcp' && !tool)}>Save credential</button></div>
         </form>}
         {vault.credentials.length ? <ul className="vault-records">{vault.credentials.map(item => <li key={item.id}>
           <div className="key-row">
@@ -154,6 +187,7 @@ export function Vault({ agents, close, request }: {
           {item.metadata.repositories?.length ? <p>{item.metadata.repositories.join(', ')}</p> : null}
           {item.metadata.channels?.length ? <p>{item.metadata.channels.join(', ')}</p> : null}
           {item.metadata.resources?.length ? <p>{item.metadata.resources.join(', ')}</p> : null}
+          {item.metadata.tool && <p>{item.metadata.tool}</p>}
           {(item.kind === 'github_app' || isServiceKind(item.kind)) && !item.revoked_at && <div><button disabled={busy} onClick={() => {
             setVerified('')
             void update(async () => {

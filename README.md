@@ -82,6 +82,10 @@ Add a **DigitalOcean**, **Cloudflare**, or **New Relic** credential in **Vault**
 
 Use your own Google OAuth client to give selected agents read access to Gmail labels, Sheets ranges, Drive folder listings, Calendar events, Google Analytics, AdSense, and Search Console. Keep each credential scoped to the resources the agent needs. [Google setup and scopes](docs/DEPLOYMENT.md#google-connectors)
 
+## Connect a custom MCP tool
+
+Allowlist a trusted HTTPS MCP server, inspect its tool contract in **Vault**, and grant a selected tool to the agents that need it. OpenBorg checks the approved contract again before each call. [Custom MCP setup](docs/DEPLOYMENT.md#custom-mcp)
+
 ## Run work in the background
 
 Open **Automations**, choose an agent and browser profile, and enter a task. Use a one-time date, a recurring cron schedule, a webhook, or **Run now**. Scheduled work can start a stopped computer and runs without an open browser tab. Pause schedules, cancel runs, and see recent outcomes in execution history. OpenBorg retries transient desktop startup failures before it contacts the model.
@@ -108,7 +112,7 @@ OpenBorg currently targets a trusted, single owner. The agent has broad access t
 
 **Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude, OpenAI, Grok, and Gemini, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub, background automations, Doppler-backed GitHub and Slack credentials, and Slack status notifications.
 
-**Planned** — More providers, more credential brokers and notification channels, additional first-party connectors, custom MCP servers, signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
+**Planned** — Broader connector operations and approvals, sandboxed stdio MCP, signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
 
 ## Tests
 

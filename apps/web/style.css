@@ -764,3 +764,5 @@ dialog::backdrop {
 .checkbox-label input {
   width: auto;
 }
+
+.mcp-contract pre { max-height: 15rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

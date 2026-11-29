@@ -4,7 +4,7 @@ import { serviceKinds } from './service-kinds.ts'
 const format = 1
 const cipherName = 'aes-256-gcm'
 export const credentialKinds = [
-  'github_app', 'slack_bot', ...serviceKinds, 'api_key', 'website_login', 'ssh_key', 'oauth', 'environment', 'secure_note',
+  'github_app', 'slack_bot', ...serviceKinds, 'mcp', 'api_key', 'website_login', 'ssh_key', 'oauth', 'environment', 'secure_note',
 ] as const
 export type CredentialKind = typeof credentialKinds[number]
 

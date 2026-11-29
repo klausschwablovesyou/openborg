@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.14.0
+
+- Added custom Streamable HTTP MCP tool discovery, contract review, per-agent grants, input and output validation, and execution audit events.
+
 ## 0.13.0
 
 - Added OAuth-backed, read-only connectors for Gmail, Sheets, Drive, Calendar, Google Analytics, AdSense, and Search Console, with per-agent grants and bounded resource reads.

@@ -73,6 +73,13 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await vault.getByRole('heading', { name: 'CI Google Sheets' }).waitFor()
   const records = await page.request.get(origin + '/api/vault')
   assert.doesNotMatch(await records.text(), /private-test-refresh-token/)
+  await vault.getByRole('button', { name: 'Add credential' }).click()
+  await vault.getByLabel('Credential type').selectOption('mcp')
+  await vault.getByLabel('Server URL').fill('https://unconfigured.example/mcp')
+  assert.equal(await vault.getByRole('button', { name: 'Save credential' }).isEnabled(), false)
+  await vault.getByRole('button', { name: 'Inspect tools' }).click()
+  await vault.getByRole('alert').filter({ hasText: 'OPENBORG_MCP_ENDPOINTS' }).waitFor()
+  await vault.getByRole('button', { name: 'Cancel', exact: true }).click()
   await vault.getByRole('button', { name: 'Close', exact: true }).click()
 
   const agents = page.getByRole('navigation', { name: 'Agents' })

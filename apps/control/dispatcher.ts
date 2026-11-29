@@ -8,7 +8,7 @@ import { runCompatible, runOpenAI, runXAI } from './openai.ts'
 import type { ToolResult } from './model-tools.ts'
 import { summarizeUsage } from './usage.ts'
 import { providerNames, providerSettings, type Provider } from './providers.ts'
-import { serviceConnections, githubConnections, slackConnections, useService, useGitHub, useSlack } from './vault.ts'
+import { serviceConnections, githubConnections, slackConnections, mcpConnections, useService, useGitHub, useSlack, useMCP } from './vault.ts'
 import { isServiceKind } from './service-kinds.ts'
 import { scheduleDue } from './automations.ts'
 import { deliverNotification } from './notifications.ts'
@@ -72,6 +72,7 @@ async function execute(run: Run) {
       model: run.model, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
       slackConnections: await slackConnections(run.agent_id),
       serviceConnections: await serviceConnections(run.agent_id),
+      mcpConnections: await mcpConnections(run.agent_id),
       history: [...history.rows.reverse().flatMap(record => [
         { role: 'user' as const, content: record.prompt },
         { role: 'assistant' as const, content: record.output || '(No response)' },
@@ -97,6 +98,7 @@ async function execute(run: Run) {
         if (name === 'github') return useGitHub(run.agent_id, input, signal)
         if (name === 'slack_history') return useSlack(run.agent_id, input, signal)
         if (isServiceKind(name)) return useService(name, run.agent_id, input, signal)
+        if (name === 'mcp_call') return useMCP(run.agent_id, input, signal)
         try {
           const result = await runtime<ToolResult>(base + '/tools/' + key, 'POST', { ...input, name })
           signal.throwIfAborted()

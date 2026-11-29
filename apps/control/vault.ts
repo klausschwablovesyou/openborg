@@ -11,10 +11,12 @@ import { cloudConnection, cloudRead, validCloudResource } from './cloud.ts'
 import { isCloudKind } from './cloud-kinds.ts'
 import { googleConnection, googleRead, validGoogleResource } from './google.ts'
 import { isGoogleKind } from './google-kinds.ts'
-import { serviceKinds, services, isServiceKind, type ServiceKind } from './service-kinds.ts'
+import { serviceKinds, services, type ServiceKind } from './service-kinds.ts'
+import { discoverMCP, invokeMCP, mcpEndpoint, MCPChanged, mcpRegistration, mcpServer, type MCPTool } from './mcp.ts'
 
 const idSchema = z.uuid()
 const serviceReadRequest = z.object({ connection: z.uuid(), resource: z.string().max(240), operation: z.string().max(24) })
+const mcpRequest = z.object({ connection: z.uuid(), arguments_json: z.string().max(10_000) })
 const key = vaultKey()
 
 function requireKey() {
@@ -43,6 +45,14 @@ async function transaction<T>(work: (client: PoolClient) => Promise<T>) {
 }
 
 export function vault(app: FastifyInstance) {
+  app.post('/api/vault/mcp/discover', async request => {
+    requireKey()
+    const server = mcpServer.parse(request.body)
+    try { mcpEndpoint(server.endpoint) }
+    catch { throw new RuntimeError(400, 'Use an HTTPS URL configured in OPENBORG_MCP_ENDPOINTS') }
+    try { return await discoverMCP(server, AbortSignal.timeout(15_000)) }
+    catch { throw new RuntimeError(422, 'Could not list MCP tools. Check the endpoint, token, and transport.') }
+  })
   app.get('/api/vault', async () => {
     if (!key) return { enabled: false, credentials: [], audit: [] }
     const [credentials, events] = await Promise.all([
@@ -57,7 +67,7 @@ export function vault(app: FastifyInstance) {
   })
   app.post('/api/vault', async (request, reply) => {
     const encryption = requireKey()
-    const { name, kind, value, connection, slack, cloud, google } = z.object({
+    const { name, kind, value, connection, slack, cloud, google, mcp } = z.object({
       name: z.string().trim().min(1).max(80),
       kind: z.enum(credentialKinds),
       value: z.string().min(1).max(12000).optional(),
@@ -65,8 +75,9 @@ export function vault(app: FastifyInstance) {
       slack: slackConnection.optional(),
       cloud: cloudConnection.optional(),
       google: googleConnection.extend({ allowModelProcessing: z.literal(true) }).optional(),
+      mcp: mcpRegistration.optional(),
     }).parse(request.body)
-    if (kind === 'github_app' ? !connection : kind === 'slack_bot' ? !slack : isCloudKind(kind) ? !cloud : isGoogleKind(kind) ? !google : !value) {
+    if (kind === 'github_app' ? !connection : kind === 'slack_bot' ? !slack : isCloudKind(kind) ? !cloud : isGoogleKind(kind) ? !google : kind === 'mcp' ? !mcp : !value) {
       throw new RuntimeError(400, 'Fill in the credential fields')
     }
     if (isCloudKind(kind) && cloud?.resources.some(id => !validCloudResource(kind, id))) {
@@ -84,14 +95,24 @@ export function vault(app: FastifyInstance) {
     const slackBot = kind === 'slack_bot' ? slack : undefined
     const cloudToken = isCloudKind(kind) ? cloud : undefined
     const googleOAuth = isGoogleKind(kind) ? google : undefined
-    const brokered = github ?? slackBot ?? cloudToken ?? googleOAuth
+    const mcpTool = kind === 'mcp' ? mcp : undefined
+    let approved: MCPTool | undefined
+    if (mcpTool) {
+      try {
+        approved = (await discoverMCP(mcpTool, AbortSignal.timeout(15_000)))
+          .find(tool => tool.name === mcpTool.tool && tool.fingerprint === mcpTool.fingerprint)
+      } catch { throw new RuntimeError(422, 'Could not verify the MCP tool. Check the endpoint and token.') }
+      if (!approved) throw new RuntimeError(409, 'The MCP tool changed. Inspect the list again before saving.')
+    }
+    const brokered = github ?? slackBot ?? cloudToken ?? googleOAuth ?? mcpTool
     await transaction(async client => {
       await client.query('INSERT INTO vault_credentials (id, name, kind, sealed, metadata) VALUES ($1,$2,$3,$4,$5)', [
         id, name, kind, seal(encryption, id, kind, brokered ? JSON.stringify(brokered) : value!),
         github ? { repositories: github.repositories, source: github.doppler ? 'doppler' : 'vault' }
           : slackBot ? { channels: slackBot.channels, source: slackBot.doppler ? 'doppler' : 'vault', notifications: slackBot.notifications }
           : cloudToken ? { resources: cloudToken.resources, source: cloudToken.doppler ? 'doppler' : 'vault' }
-          : googleOAuth ? { resources: googleOAuth.resources, source: 'vault', allowModelProcessing: true } : {},
+          : googleOAuth ? { resources: googleOAuth.resources, source: 'vault', allowModelProcessing: true }
+          : approved ? { tool: approved.name, inputSchema: approved.inputSchema, source: 'vault' } : {},
       ])
       await audit(client, 'created', id)
     })
@@ -292,5 +313,43 @@ export async function useSlack(agent: string, input: unknown, signal: AbortSigna
   } catch {
     await auditSlack('failed', connection, agent, channel, 'history')
     return { text: 'Slack request failed. Check token scopes and channel membership.' }
+  }
+}
+
+export async function mcpConnections(agent: string) {
+  if (!key) return []
+  const { rows } = await db.query<{ id: string; name: string; tool: string; inputSchema: Record<string, unknown> }>(`
+    SELECT c.id, c.name, c.metadata ->> 'tool' AS tool, c.metadata -> 'inputSchema' AS "inputSchema"
+    FROM vault_credentials c JOIN vault_grants g ON g.credential_id = c.id
+    WHERE c.kind = 'mcp' AND c.revoked_at IS NULL AND g.agent_id = $1
+  `, [agent])
+  return rows
+}
+
+export async function useMCP(agent: string, input: unknown, signal: AbortSignal) {
+  const args = mcpRequest.safeParse(input)
+  if (!key || !args.success) return { text: 'Select a granted MCP tool and supply a JSON object for its arguments' }
+  const { connection, arguments_json } = args.data
+  let values: unknown
+  try { values = JSON.parse(arguments_json) } catch { return { text: 'MCP arguments must be a JSON object' } }
+  if (!values || typeof values !== 'object' || Array.isArray(values)) return { text: 'MCP arguments must be a JSON object' }
+  const { rows: [record] } = await db.query<{ sealed: Buffer; allowed: boolean }>(`
+    SELECT c.sealed, (g.agent_id IS NOT NULL AND c.revoked_at IS NULL) AS allowed
+    FROM vault_credentials c LEFT JOIN vault_grants g ON g.credential_id = c.id AND g.agent_id = $2
+    WHERE c.id = $1 AND c.kind = 'mcp'
+  `, [connection, agent])
+  if (!record) return { text: 'MCP tool unavailable' }
+  if (!record.allowed) {
+    await audit(db, 'denied', connection, agent)
+    return { text: 'MCP tool unavailable' }
+  }
+  try {
+    const server = mcpRegistration.parse(JSON.parse(unseal(key, connection, 'mcp', record.sealed)))
+    const text = await invokeMCP(server, values as Record<string, unknown>, AbortSignal.any([signal, AbortSignal.timeout(15_000)]))
+    await audit(db, 'used', connection, agent, server.tool)
+    return { text }
+  } catch (error) {
+    await audit(db, 'failed', connection, agent)
+    return { text: error instanceof MCPChanged ? error.message : 'MCP call failed or was rejected. Check the approved schema and server.' }
   }
 }

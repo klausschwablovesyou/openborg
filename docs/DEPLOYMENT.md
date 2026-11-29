@@ -48,6 +48,14 @@ Scopes in this table use the `https://www.googleapis.com/auth/` prefix.
 
 The use of information received from Google Workspace scopes will adhere to the Google Workspace User Data and Developer Policy, including the Limited Use requirements. Keep data in authorized task results and avoid using it for training or unrelated transfers. [Google Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)
 
+## Custom MCP
+
+List trusted Streamable HTTP endpoints in `OPENBORG_MCP_ENDPOINTS`, separated by commas, and apply the settings with `docker compose up -d api dispatcher`. Use the exact HTTPS URL including its path.
+
+In **Vault**, add a **Custom MCP tool**, enter the server URL and its bearer token if required, then choose **Inspect tools**. Review the selected tool’s input and output contract, save it, and grant individual agents access. Save a separate credential for each tool you want to grant. A tool grant permits an agent to call that tool during interactive and automated tasks. Use only servers and tools you trust with the submitted arguments and resulting actions.
+
+If a tool’s contract changes, revoke the old credential and inspect and register the updated tool. Tool results are text or bounded structured JSON. OAuth discovery and stdio are planned. [MCP TypeScript client](https://ts.sdk.modelcontextprotocol.io/client)
+
 ## Provision a VM
 
 Sign in to your cloud CLI and choose the public DNS hostname you will use. The deploy command uses the current checkout's commit, or the exact 40-character Git commit in `OPENBORG_REF`. The commit must be published in the OpenBorg repository.
