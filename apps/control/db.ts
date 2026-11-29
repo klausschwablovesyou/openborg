@@ -84,6 +84,12 @@ export async function migrate() {
       CREATE TABLE IF NOT EXISTS owner_sessions (
         token_hash text PRIMARY KEY, expires_at timestamptz NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS provider_model_catalogs (
+        provider text PRIMARY KEY,
+        models jsonb NOT NULL DEFAULT '[]',
+        status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','ready','unavailable','unconfigured')),
+        checked_at timestamptz, requested_at timestamptz
+      );
       CREATE TABLE IF NOT EXISTS owner_passkeys (
         id text PRIMARY KEY, public_key bytea NOT NULL, counter bigint NOT NULL,
         transports text[] NOT NULL, label text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
@@ -93,6 +99,7 @@ export async function migrate() {
       );
     `)
     const providers = providerIds.map(provider => `'${provider}'`).join(', ')
+    await client.query('INSERT INTO provider_model_catalogs (provider) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING', [providerIds])
     for (const table of ['agents', 'runs', 'model_calls']) {
       const constraint = table + '_provider_check'
       const existing = await client.query<{ definition: string }>(

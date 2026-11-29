@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.16.0
+
+- Replaced free-text model entry with provider-backed dropdowns in agent creation and model settings. Catalogs refresh automatically and can be refreshed from the picker.
+
 ## 0.15.1
 
 - Load the desktop and terminal viewers on demand so sign-in and workspace navigation download less JavaScript.

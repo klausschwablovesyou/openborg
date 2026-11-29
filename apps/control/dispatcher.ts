@@ -14,6 +14,7 @@ import { scheduleDue } from './automations.ts'
 import { deliverNotification } from './notifications.ts'
 import { db, migrate } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
+import { refreshDueCatalogs } from './catalog-store.ts'
 
 type Run = {
   id: string; agent_id: string; prompt: string; provider: Provider; browser_profile: string; model: string; instructions: string
@@ -166,11 +167,19 @@ try {
   `)
   await db.query("UPDATE notification_outbox SET state='uncertain',error='Dispatcher stopped before delivery was confirmed' WHERE state='sending'")
   let notification: Promise<unknown> | undefined
+  let catalogRefresh: Promise<void> | undefined
+  let catalogStartup = true
   let nextScheduleCheck = 0
   while (!shutdown.signal.aborted) {
     try {
       if (Date.now() >= nextScheduleCheck) {
         nextScheduleCheck = Date.now() + 1000
+        if (!catalogRefresh) {
+          catalogRefresh = refreshDueCatalogs(shutdown.signal, catalogStartup)
+            .catch(() => console.error('Model catalog refresh unavailable'))
+            .finally(() => { catalogRefresh = undefined })
+          catalogStartup = false
+        }
         if (!notification) notification = deliverNotification(shutdown.signal)
           .catch(() => console.error('Notification delivery unavailable'))
           .finally(() => { notification = undefined })
@@ -202,7 +211,7 @@ try {
     }
     await sleep(400, undefined, { signal: shutdown.signal }).catch(() => {})
   }
-  await Promise.allSettled([...active.values(), notification])
+  await Promise.allSettled([...active.values(), notification, catalogRefresh])
 } finally {
   lock.release()
   await db.end()

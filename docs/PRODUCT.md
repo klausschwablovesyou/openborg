@@ -12,6 +12,8 @@ Each desktop has a persistent Chromium profile, independent cookies and sessions
 
 Profile → Billing shows token usage and estimated model cost per agent and across the installation. The owner can filter by date, provider, and model and inspect individual runs. The meter uses provider-reported usage and flags missing usage or pricing.
 
+Agent creation and the model settings dialog use a provider-backed model dropdown. The owner can refresh the dropdown from the same dialog.
+
 Agents run independently of browser tabs. Automations cover manual runs, cron, one-time schedules, and webhooks, with conditional execution, bounded desktop startup retries, pause, resume, cancellation, and inspectable history. Slack status notifications are available for configured automations. Other notification channels are planned. Each recurring occurrence has its own run record.
 
 The vault covers website logins, API keys, SSH keys, environment variables, OAuth credentials, and secure notes. The operator controls grants and revocation and can inspect credential use. Prefer applying credentials through a scoped broker where the integration permits it. Treat an authenticated browser session as sensitive data.

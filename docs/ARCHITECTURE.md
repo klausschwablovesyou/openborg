@@ -49,6 +49,8 @@ The bundled browser automation works with each configured model using Playwright
 
 Keep normalized run events, artifact references, cancellation, approvals, and app history in OpenBorg. Save vendor session IDs as optional continuation data. The adapter receives approved tool descriptions and requests enforcement through the dispatcher.
 
+The dispatcher refreshes provider model catalogs at startup and every 15 minutes. An owner can request an immediate refresh from the model picker. PostgreSQL stores only model IDs, display labels, and refresh state. The authenticated API reads those records without receiving provider keys. The dropdown filters endpoint-specific model types where the API exposes enough information and preserves the saved model when editing an existing agent. [Anthropic model list](https://platform.claude.com/docs/en/api/models/list) · [OpenAI model list](https://developers.openai.com/api/reference/resources/models/methods/list) · [Gemini model list](https://aistudio.google.com/api-reference/models) · [xAI language models](https://docs.x.ai/developers/rest-api-reference/inference/models)
+
 | Execution option | Evaluation |
 | --- | --- |
 | Claude Agent SDK for TypeScript | Structured streaming and sessions, custom tools, programmatic approval hooks, and cancellation integration. It still runs a Claude Code subprocess. Pin the SDK and isolate the process from agent mounts and host tools. Use the documented API authentication path and an allowlist of OpenBorg tools. [SDK overview](https://code.claude.com/docs/en/agent-sdk/overview) · [Permissions](https://code.claude.com/docs/en/agent-sdk/permissions) · [Hosting](https://code.claude.com/docs/en/agent-sdk/hosting) |

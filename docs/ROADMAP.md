@@ -21,7 +21,7 @@ The first vertical slice is available through Docker Compose. The checklist belo
 ## 3. Multiple agents, profiles, and vault
 
 1. Named profiles, safe profile switching, manual run bindings, and top-level file transfers are implemented. Automations bind to a profile explicitly. Expand per-agent settings and permissions, persistent memory, and workspace directory navigation.
-2. Anthropic, OpenAI, xAI, Gemini, and operator-configured OpenAI-compatible Responses endpoints are implemented. Exercise distinct live providers concurrently against two worker computers, including OpenRouter and Ollama model compatibility.
+2. Anthropic, OpenAI, xAI, Gemini, and operator-configured OpenAI-compatible Responses endpoints are implemented. The model picker uses refreshed provider catalogs. Exercise distinct live providers concurrently against two worker computers, including OpenRouter and Ollama model compatibility.
 3. Profile → Billing records provider-reported tokens per call and shows per-agent and installation totals, filters, run detail, and estimated costs. Extend cancellation and retry accounting tests as durable retries are added.
 4. Encrypted storage, grants, revocation, and audit trails are implemented. Doppler references work for GitHub, Slack, DigitalOcean, Cloudflare, and New Relic. Selected Google connectors use operator-supplied OAuth credentials. Extend brokering to model-provider keys, website logins, SSH and environment variables, and add key and bootstrap-token rotation.
 

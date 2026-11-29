@@ -766,3 +766,6 @@ dialog::backdrop {
 }
 
 .mcp-contract pre { max-height: 15rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.model-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .5rem; }
+.model-refresh { min-width: 2.7rem; font-size: 1.2rem; line-height: 1; }

@@ -13,6 +13,7 @@ import { automations } from './automations.ts'
 import { defaultModel, providerIds, type Provider } from './providers.ts'
 import { runtime, RuntimeError, runtimeAuthorization, runtimeWs } from './runtime.ts'
 import { maxWorkspaceBytes, maxWorkspaceRequest, workspaceName, workspaceUpload } from './workspace-files.ts'
+import { readCatalog, requestCatalogRefresh } from './catalog-store.ts'
 
 const app = Fastify({ bodyLimit: 32 * 1024 })
 const publicOrigin = new URL(process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080').origin
@@ -135,6 +136,11 @@ app.get('/api/agents', async () => {
   const result = await db.query('SELECT id, name, provider, model, resolution FROM agents ORDER BY created_at')
   return result.rows
 })
+const catalogProvider = z.enum(providerIds)
+app.get<{ Params: { provider: string } }>('/api/model-catalog/:provider', request =>
+  readCatalog(catalogProvider.parse(request.params.provider)))
+app.post<{ Params: { provider: string } }>('/api/model-catalog/:provider/refresh', request =>
+  requestCatalogRefresh(catalogProvider.parse(request.params.provider)))
 app.get<{ Params: { id: string } }>('/api/agents/:id/files', async request => {
   const agent = await getAgent(request.params.id)
   return runtime('/agents/' + agent.id + '/files')

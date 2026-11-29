@@ -64,12 +64,12 @@ docker compose up -d --build
 
 1. Open **http://localhost:4080** and sign in with `OPENBORG_PASSWORD` from `.env`. Use **Passkeys** after signing in to enroll passwordless access on localhost or HTTPS.
 2. Create an agent and select **Start computer**. Try **Take over** or **Terminal**. Both work before you set up a model.
-3. Set your provider’s API key in `.env` using `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, or `GEMINI_API_KEY` and run `docker compose up -d dispatcher`. Choose a provider and optional model ID in the agent creation dialog, or click **Model** to change an existing agent.
+3. Set your provider’s API key in `.env` using `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, or `GEMINI_API_KEY` and run `docker compose up -d dispatcher`. Choose a provider and a model from its catalog when creating an agent, or click **Model** to change an existing agent. Use **↻** beside the dropdown to refresh it on demand.
 4. Give the agent a task like *Open example.com, tell me the page title, and save it to /workspace/report.txt.*
 
 Open **Profile** to see **Billing**. It shows recorded tokens and USD costs per agent and across the installation, using standard-rate estimates for Anthropic, OpenAI, and supported Gemini models and reported request costs for xAI where available. Filter by period, provider, or model, and expand **Recent runs** for details. Calls with missing usage or prices are flagged. [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) · [OpenAI pricing](https://developers.openai.com/api/docs/pricing) · [xAI usage costs](https://docs.x.ai/developers/cost-tracking) · [Gemini pricing](https://aistudio.google.com/docs/pricing)
 
-To connect an OpenAI-compatible Responses endpoint, set `OPENBORG_COMPATIBLE_BASE_URL` and select **OpenAI-compatible** with the endpoint’s model ID. For private local inference or OpenRouter, see the [endpoint setup guide](docs/DEPLOYMENT.md#openai-compatible-endpoints).
+To connect an OpenAI-compatible Responses endpoint, set `OPENBORG_COMPATIBLE_BASE_URL` and select **OpenAI-compatible** with a model from the endpoint’s catalog. For private local inference or OpenRouter, see the [endpoint setup guide](docs/DEPLOYMENT.md#openai-compatible-endpoints).
 
 ## Connect GitHub
 

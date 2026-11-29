@@ -35,6 +35,7 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   const agent = page.getByRole('dialog')
   const name = 'Desktop CI ' + Date.now()
   await agent.getByLabel('Name', { exact: true }).fill(name)
+  await agent.getByLabel('Model', { exact: true }).locator('option[value="claude-sonnet-4-6"]').waitFor({ state: 'attached' })
   await agent.getByRole('button', { name: 'Create agent', exact: true }).click()
   await page.getByRole('heading', { name, exact: true }).waitFor()
   await page.getByRole('button', { name: 'Start computer' }).click()

@@ -10,6 +10,7 @@ import { Vault } from './vault.tsx'
 import { Automations } from './automations.tsx'
 import { Files } from './files.tsx'
 import type { Lease } from './computer-stream.ts'
+import type { ModelCatalog } from '../control/model-catalog.ts'
 import { providerIds, providerNames, type Provider } from '../control/providers.ts'
 
 type Agent = { id: string; name: string; provider: Provider; model: string; resolution: string }
@@ -79,12 +80,63 @@ function ManagePasskeys({ close }: { close: () => void }) {
 function ModelFields({ agent }: { agent?: Agent }) {
   const [provider, setProvider] = useState<Provider>(agent?.provider ?? 'anthropic')
   const [model, setModel] = useState(agent?.model ?? '')
+  const [catalog, setCatalog] = useState<ModelCatalog>()
+  const [busy, setBusy] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const [refresh, setRefresh] = useState<{ provider: Provider }>()
+  useEffect(() => {
+    const path = '/model-catalog/' + provider
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = Date.now() + 35_000
+    setBusy(true)
+    setFailed(false)
+    function load(requestRefresh = false) {
+      void (requestRefresh ? api<ModelCatalog>(path + '/refresh', {}) : api<ModelCatalog>(path)).then(result => {
+        if (stopped) return
+        setCatalog(result)
+        const waiting = result.refreshing || result.status === 'pending'
+        if (waiting && Date.now() < deadline) timer = setTimeout(load, 700)
+        else {
+          setBusy(false)
+          if (waiting) setFailed(true)
+        }
+      }).catch(() => {
+        if (!stopped) { setFailed(true); setBusy(false) }
+      })
+    }
+    load(refresh?.provider === provider)
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [provider, refresh])
+  const choices = [...(catalog?.models ?? [])]
+  const current = agent?.provider === provider ? agent.model : undefined
+  if (current && !choices.some(item => item.id === current)) choices.push({ id: current, label: current + ' (saved)' })
+  const defaultId = catalog?.defaultModel
+  if (defaultId && catalog?.status !== 'ready' && !choices.some(item => item.id === defaultId)) {
+    choices.unshift({ id: defaultId, label: defaultId + ' (server default)' })
+  }
+  const selected = choices.some(item => item.id === model) ? model
+    : choices.find(item => item.id === defaultId)?.id ?? choices[0]?.id ?? ''
+  const notice = failed ? 'Could not load the model list.'
+    : !busy && catalog?.status === 'unconfigured' ? 'Set up this provider on the server to load its models.'
+    : !busy && catalog?.status === 'unavailable' ? catalog.models.length ? 'Showing the last available model list.' : 'The provider model list is unavailable.'
+    : !busy && catalog?.status === 'ready' && choices.length === 0 ? 'No eligible models were returned.' : ''
   return <>
     <label>Provider<select name="provider" aria-label="Provider" value={provider} onChange={event => {
       setProvider(event.target.value as Provider)
       setModel('')
+      setCatalog(undefined)
+      setRefresh(undefined)
     }}>{providerIds.map(id => <option key={id} value={id}>{providerNames[id]}</option>)}</select></label>
-    <label>Model ID<input name="model" value={model} onChange={event => setModel(event.target.value)} placeholder="Server default" maxLength={100} /></label>
+    <div className="model-picker">
+      <label>Model<select name="model" value={selected} required onChange={event => setModel(event.target.value)}>
+        <option value="" disabled>{busy ? 'Loading models…' : 'Select a model'}</option>
+        {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+      </select></label>
+      <button type="button" className="model-refresh" aria-label="Refresh model list" title="Refresh model list" aria-busy={busy}
+        disabled={busy} onClick={() => setRefresh({ provider })}>↻</button>
+    </div>
+    {notice && <p className="hint" role="status">{notice}</p>}
   </>
 }
 

@@ -5,7 +5,26 @@ import { geminiFixture } from './gemini-fixture.mjs'
 function call(id, name, input) {
   return { type: 'tool_use', id, name, input }
 }
+let openaiCatalogReads = 0
 createServer(async (request, response) => {
+  if (request.method === 'GET' && request.url.startsWith('/v1/models')) {
+    let catalog
+    if (request.headers['x-api-key']) {
+      catalog = { data: [{ id: 'claude-sonnet-4-6', created_at: '2026-02-17T00:00:00Z', display_name: 'Claude Sonnet 4.6' }], has_more: false }
+    } else if (request.headers['x-goog-api-key']) {
+      catalog = { models: [{ name: 'models/gemini-3.8-flash', displayName: 'Gemini 3.8 Flash', supportedGenerationMethods: ['generateContent'] }] }
+    } else if (request.headers.authorization === 'Bearer openborg-local') {
+      catalog = { data: [{ id: 'fixture/model' }] }
+    } else {
+      catalog = { data: [{ id: 'gpt-6.2-sol', created: 10 }, { id: 'gpt-6.2-realtime', created: 20 }] }
+      if (++openaiCatalogReads > 1) catalog.data.push({ id: 'gpt-6.3-fixture', created: 30 })
+    }
+    return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(catalog))
+  }
+  if (request.method === 'GET' && request.url === '/v1/language-models') {
+    const model = { id: 'grok-4.7', input_modalities: ['text', 'image'], output_modalities: ['text'] }
+    return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [model] }))
+  }
   const gemini = request.url.startsWith('/v1/models/gemini-3.8-flash:streamGenerateContent?')
   if (!gemini && !['/v1/messages', '/v1/responses'].includes(request.url)) return response.writeHead(404).end()
   const chunks = []

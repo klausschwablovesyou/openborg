@@ -16,7 +16,7 @@ Configure one OpenAI-compatible Responses API endpoint per installation. Each co
 
 For OpenRouter, use `OPENBORG_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1` and set `OPENBORG_COMPATIBLE_API_KEY` in `.env`. For Ollama, use the private address reachable from the dispatcher with the `/v1` suffix. On Docker Desktop that can be `http://host.docker.internal:11434/v1` if Ollama is listening there. Leave the API key blank for an unauthenticated private endpoint. Configured API keys require HTTPS. [OpenRouter Responses](https://openrouter.ai/docs/api/api-reference/responses/create-responses) · [Ollama API compatibility](https://docs.ollama.com/api/openai-compatibility)
 
-Set `OPENBORG_COMPATIBLE_MODEL` to provide a default, or enter a model ID when creating or editing the agent. Apply settings with `docker compose up -d api dispatcher`. Billing shows reported tokens and marks cost as unknown for this provider.
+Set `OPENBORG_COMPATIBLE_MODEL` to provide a fallback when the endpoint’s model list is unavailable. Apply settings with `docker compose up -d api dispatcher`. Choose a model from the dropdown when creating or editing an agent. Compatible endpoints with `/models` can populate the dropdown, and a refresh icon requests a fresh list. Billing shows reported tokens and marks cost as unknown for this provider.
 
 ## Monitoring connectors
 
