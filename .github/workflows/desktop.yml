@@ -1,5 +1,11 @@
 name: Desktop packages
 on:
+  workflow_dispatch:
+    inputs:
+      signed:
+        description: Build signed installers for verification
+        type: boolean
+        default: false
   pull_request:
     paths: ['apps/desktop/**', '.github/workflows/desktop.yml']
   push:
@@ -9,6 +15,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  SIGNED: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.signed) || (github.ref_type == 'tag' && !startsWith(github.ref_name, 'v0.') && !contains(github.ref_name, '-')) }}
 
 jobs:
   build:
@@ -30,7 +39,60 @@ jobs:
           cache-dependency-path: apps/desktop/package-lock.json
       - run: npm ci
       - run: npm test
-      - run: npm run package
+      - if: env.SIGNED != 'true'
+        run: npm run package
+      - name: Sign and verify macOS installer
+        if: env.SIGNED == 'true' && runner.os == 'macOS'
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          test -n "$APPLE_API_KEY_BASE64"
+          export APPLE_API_KEY="$RUNNER_TEMP/openborg-notary.p8"
+          umask 077
+          node -e 'require("node:fs").writeFileSync(process.env.APPLE_API_KEY, Buffer.from(process.env.APPLE_API_KEY_BASE64, "base64"))'
+          trap 'rm -f "$APPLE_API_KEY"' EXIT
+          npm run package -- --signed
+          for installer in dist/*.dmg; do
+            codesign --verify --strict "$installer"
+            mount_dir=$(mktemp -d)
+            hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$installer" >/dev/null
+            trap 'hdiutil detach "$mount_dir" >/dev/null; rm -f "$APPLE_API_KEY"' EXIT
+            codesign --verify --deep --strict "$mount_dir/OpenBorg.app"
+            xcrun stapler validate "$mount_dir/OpenBorg.app"
+            hdiutil detach "$mount_dir" >/dev/null
+            rmdir "$mount_dir"
+            trap 'rm -f "$APPLE_API_KEY"' EXIT
+          done
+      - name: Sign and verify Windows installer
+        shell: pwsh
+        if: env.SIGNED == 'true' && runner.os == 'Windows'
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          OPENBORG_WIN_PUBLISHER: ${{ vars.OPENBORG_WIN_PUBLISHER }}
+          OPENBORG_WIN_ENDPOINT: ${{ vars.OPENBORG_WIN_ENDPOINT }}
+          OPENBORG_WIN_SIGNING_ACCOUNT: ${{ vars.OPENBORG_WIN_SIGNING_ACCOUNT }}
+          OPENBORG_WIN_CERTIFICATE_PROFILE: ${{ vars.OPENBORG_WIN_CERTIFICATE_PROFILE }}
+        run: |
+          npm run package -- --signed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist/*.exe | ForEach-Object {
+            if ((Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid') { throw "Invalid installer signature" }
+          }
+      - name: Sign and verify Linux installer
+        if: env.SIGNED == 'true' && runner.os == 'Linux'
+        env:
+          OPENBORG_LINUX_SIGNING_KEY: ${{ secrets.OPENBORG_LINUX_SIGNING_KEY }}
+          OPENBORG_LINUX_SIGNING_PASSPHRASE: ${{ secrets.OPENBORG_LINUX_SIGNING_PASSPHRASE }}
+          OPENBORG_LINUX_FINGERPRINT: ${{ vars.OPENBORG_LINUX_FINGERPRINT }}
+        run: |
+          npm run package
+          bash sign-linux.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: desktop-${{ matrix.runner }}
@@ -38,6 +100,7 @@ jobs:
             apps/desktop/dist/*.dmg
             apps/desktop/dist/*.deb
             apps/desktop/dist/*.exe
+            apps/desktop/dist/*.asc
           if-no-files-found: error
 
   publish:
@@ -46,6 +109,7 @@ jobs:
     needs: build
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -53,12 +117,24 @@ jobs:
           pattern: desktop-*
           merge-multiple: true
           path: packages
-      - name: Publish desktop preview
+      - name: Publish desktop packages
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           test "$TAG" = "v$(node -p "require('./apps/desktop/package.json').version")"
-          (cd packages && sha256sum ./*.dmg ./*.deb ./*.exe > SHA256SUMS)
-          gh release create "$TAG" --verify-tag --prerelease --generate-notes \
-            --title "OpenBorg $TAG desktop preview" packages/*.dmg packages/*.deb packages/*.exe packages/SHA256SUMS
+          flags=(--prerelease)
+          title="OpenBorg $TAG desktop preview"
+          assets=(packages/*.dmg packages/*.deb packages/*.exe)
+          if [[ "$SIGNED" == true ]]; then
+            test "$TAG" = "v$(node -p "require('./package.json').version")"
+            release_sha=$(git rev-parse HEAD)
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$release_sha&status=success" --jq .total_count)" -gt 0
+            test -f packages/OpenBorg-Linux-key.asc
+            compgen -G 'packages/*.deb.asc'
+            assets+=(packages/*.asc)
+            flags=()
+            title="OpenBorg $TAG"
+          fi
+          sha256sum "${assets[@]}" | sed 's|  packages/|  |' > packages/SHA256SUMS
+          gh release create "$TAG" --verify-tag "${flags[@]}" --generate-notes --title "$title" "${assets[@]}" packages/SHA256SUMS

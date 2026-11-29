@@ -9,7 +9,7 @@
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
-    "package": "electron-builder --publish never",
+    "package": "node package.cjs",
     "test": "node --test *.test.cjs"
   },
   "devDependencies": {
@@ -33,7 +33,6 @@
       "target": "dmg",
       "icon": "port.png",
       "category": "public.app-category.productivity",
-      "identity": "-",
       "entitlements": "entitlements.mac.plist",
       "entitlementsInherit": "entitlements.mac.plist"
     },

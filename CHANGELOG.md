@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.25.0
+
+- Added a signed desktop release workflow for macOS, Windows, and Linux. Publication verifies the platform signatures and requires green core CI on the same commit.
+
 ## 0.24.0
 
 - Kept conversation autoscroll inside the conversation panel so phone workspaces stay on the desktop when history loads.

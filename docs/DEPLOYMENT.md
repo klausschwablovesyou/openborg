@@ -14,6 +14,14 @@ Launch the app, enter your server's HTTPS address or the local Docker URL (`http
 
 To run the desktop client from source, use `npm --prefix apps/desktop ci` followed by `npm --prefix apps/desktop start`. Run `npm --prefix apps/desktop run package` to build an installer for the current platform.
 
+## Signed desktop releases
+
+The **Desktop packages** workflow can build and verify signed installers from `main` with the `signed` input. An official stable tag uses the signed path and requires a passing core CI run for the same commit. Match the stable tag to both package versions. The workflow verifies the macOS bundle and notarization ticket, the Windows installer’s Authenticode signature, and the Linux package’s detached signature before publishing.
+
+- macOS secrets are `MAC_CSC_LINK` (the base64 Developer ID Application certificate with its private key), `MAC_CSC_KEY_PASSWORD`, `APPLE_API_KEY_BASE64`, `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER`. [Electron signing and notarization](https://www.electron.build/v26/docs/mac/)
+- Windows uses Azure Artifact Signing. Set `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and `AZURE_CLIENT_SECRET` as secrets. Set `OPENBORG_WIN_PUBLISHER`, `OPENBORG_WIN_ENDPOINT`, `OPENBORG_WIN_SIGNING_ACCOUNT`, and `OPENBORG_WIN_CERTIFICATE_PROFILE` as repository variables. Give the service principal permission on the relevant signing profile. [Electron Azure signing options](https://www.electron.build/v26/docs/features/code-signing/code-signing-win/)
+- Linux uses the base64 OpenPGP private key in `OPENBORG_LINUX_SIGNING_KEY`, its passphrase in `OPENBORG_LINUX_SIGNING_PASSPHRASE`, and the expected fingerprint in the `OPENBORG_LINUX_FINGERPRINT` variable. The release carries the detached `.deb.asc` and public key. Verify the fingerprint against the maintainer’s trusted copy before verifying the signature.
+
 ## OpenRouter
 
 Set `OPENROUTER_API_KEY` in `.env` and apply it with `docker compose up -d api dispatcher`. Select **OpenRouter** when creating or editing an agent. The dropdown lists models that advertise text output, image input for screenshots, and tool calling. Use **↻** to refresh, or choose **Auto Router** to let OpenRouter select a model. `OPENROUTER_MODEL` defaults to `openrouter/auto`. Billing records usage and request costs when OpenRouter supplies them. [OpenRouter API keys](https://openrouter.ai/settings/keys) · [Model catalog](https://openrouter.ai/docs/api/api-reference/models/get-models) · [Auto Router](https://openrouter.ai/openrouter/auto)
