@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { dopplerReference, resolveDoppler } from './doppler.ts'
+import { externalSecret, resolveExternalSecret } from './secret-source.ts'
 
 export const slackChannel = z.string().trim().regex(/^[CGD][A-Z0-9]{8,24}$/)
 const botToken = z.string().trim().regex(/^xoxb-[A-Za-z0-9-]{12,400}$/)
@@ -8,8 +8,8 @@ export const slackConnection = z.object({
   channels: z.array(slackChannel).min(1).max(30).transform(values => [...new Set(values)]),
   notifications: z.boolean().default(false),
 }).and(z.union([
-  z.object({ token: botToken, doppler: z.undefined().optional() }),
-  z.object({ doppler: dopplerReference, token: z.undefined().optional() }),
+  z.object({ token: botToken, doppler: z.undefined().optional(), openbao: z.undefined().optional() }),
+  externalSecret.and(z.object({ token: z.undefined().optional() })),
 ]))
 export type SlackConnection = z.infer<typeof slackConnection>
 export const slackRequest = z.object({ connection: z.uuid(), channel: slackChannel })
@@ -27,7 +27,7 @@ export class SlackRejected extends Error {}
 
 async function slackApi(connection: SlackConnection, channel: string, method: string, signal: AbortSignal, payload?: object, send = fetch) {
   if (!connection.channels.includes(channel)) throw new SlackRejected('Channel outside the connection grant')
-  const token = botToken.parse(connection.doppler ? await resolveDoppler(connection.doppler, signal, send) : connection.token)
+  const token = botToken.parse(await resolveExternalSecret(connection, signal, send) ?? connection.token)
   const url = new URL(endpoint + method)
   if (!payload) url.search = new URLSearchParams({ channel, limit: '10' }).toString()
   const result = await send(url, {

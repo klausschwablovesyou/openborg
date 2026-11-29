@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { dopplerReference, resolveDoppler } from './doppler.ts'
+import { externalSecret, resolveExternalSecret } from './secret-source.ts'
 import { cloudServices, type CloudKind } from './cloud-kinds.ts'
 
 const token = z.string().trim().regex(/^[a-zA-Z0-9._~+/=-]{12,500}$/)
@@ -10,8 +10,8 @@ export const cloudConnection = z.object({
   resources: z.array(z.string().trim().max(32)).min(1).max(30).transform(values => [...new Set(values)]),
   region: z.enum(['US', 'EU']).default('US'),
 }).and(z.union([
-  z.object({ token, doppler: z.undefined().optional() }),
-  z.object({ doppler: dopplerReference, token: z.undefined().optional() }),
+  z.object({ token, doppler: z.undefined().optional(), openbao: z.undefined().optional() }),
+  externalSecret.and(z.object({ token: z.undefined().optional() })),
 ]))
 
 export type CloudConnection = z.infer<typeof cloudConnection>
@@ -25,7 +25,7 @@ export async function cloudRead(kind: CloudKind, connection: CloudConnection, re
   if (!validCloudResource(kind, resource) || !connection.resources.includes(resource) || !operations.includes(operation)) {
     throw new Error('Resource or operation outside the connection grant')
   }
-  const secret = token.parse(connection.doppler ? await resolveDoppler(connection.doppler, signal, send) : connection.token)
+  const secret = token.parse(await resolveExternalSecret(connection, signal, send) ?? connection.token)
   const headers = { accept: 'application/json', authorization: 'Bearer ' + secret }
   async function get(url: string) {
     const response = await send(url, { headers, redirect: 'error', signal })

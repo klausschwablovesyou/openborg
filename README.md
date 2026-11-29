@@ -76,11 +76,11 @@ To connect an OpenAI-compatible Responses endpoint, set `OPENBORG_COMPATIBLE_BAS
 
 Create a GitHub App with the read permissions you need for repository metadata, issues, or pull requests. Install it on the repositories you want to share. In **Vault**, add a **GitHub App** credential with the app client ID, installation ID, private key, and allowed repositories. Grant access to one or more agents. OpenBorg requests a short-lived token scoped to the repository and read operation each time an agent uses the connection. [GitHub App permissions](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app)
 
-The vault works when the server has a 32-byte hex `OPENBORG_VAULT_KEY`. If you’re upgrading an existing installation, generate one with `openssl rand -hex 32`, save it in `.env`, and recreate the API and dispatcher. Back up that key separately from the database. For GitHub or Slack, choose **Doppler** as the secret source and supply the project, config, secret name, and a read-only service token. OpenBorg reads the referenced value at use time. [Doppler service tokens](https://docs.doppler.com/docs/service-tokens) [Vault security](docs/SECURITY.md)
+The vault works when the server has a 32-byte hex `OPENBORG_VAULT_KEY`. If you’re upgrading an existing installation, generate one with `openssl rand -hex 32`, save it in `.env`, and recreate the API and dispatcher. Back up that key separately from the database. GitHub, Slack, and monitoring connections can keep their secrets in the built-in vault, Doppler, or a self-hosted OpenBao KV v2 vault. OpenBorg reads external values when a granted connector needs them. [External vault setup](docs/DEPLOYMENT.md#external-secret-stores) · [Vault security](docs/SECURITY.md)
 
 ## Connect monitoring
 
-Add a **DigitalOcean**, **Cloudflare**, or **New Relic** credential in **Vault**, enter the allowed resource IDs, and grant the agents that should use it. These connections can use a vault token or a Doppler reference. Agents can check Droplet status and CPU counters, Cloudflare zone status, and New Relic transaction counts, error rate, and latency. [Permissions and supported reads](docs/DEPLOYMENT.md#monitoring-connectors)
+Add a **DigitalOcean**, **Cloudflare**, or **New Relic** credential in **Vault**, enter the allowed resource IDs, and grant the agents that should use it. Agents can check Droplet status and CPU counters, Cloudflare zone status, and New Relic transaction counts, error rate, and latency. [Permissions and supported reads](docs/DEPLOYMENT.md#monitoring-connectors)
 
 ## Connect Google
 

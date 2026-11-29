@@ -21,6 +21,8 @@ This slice gives the model broad desktop and per-agent shell capabilities. Use i
 
 DigitalOcean, Cloudflare, and New Relic use fixed provider endpoints and read operations. Each request checks the agent grant and resource allowlist before obtaining the token. Only projected health or metadata fields are returned to the model.
 
+OpenBao references contain a KV v2 mount, path, and field. Only the API and dispatcher receive the server-configured OpenBao service token. The broker checks connector grants before it reads the reference over HTTPS, uses only the requested field, and sends the resulting secret to the supported connector. Use a read-only OpenBao policy scoped to exact paths.
+
 The Google broker encrypts operator OAuth credentials, checks the agent grant and resource allowlist, then exchanges the refresh token at Google and returns projected read results. The operator consents to model processing when creating a connection. OAuth secrets stay in the broker. Connection revocation prevents future reads. Plan retention for task output, workspace artifacts, and backups that may already contain authorized results.
 
 Custom MCP requires an owner-configured endpoint allowlist and HTTPS. The broker rejects redirects, rechecks the exact tool grant and reviewed contract, bounds requests and results, and removes the bearer token from text results. The allowlist can include operator-controlled private services. Tool behavior still depends on the trusted server, and its responses are untrusted model input. A revoked grant or changed contract blocks subsequent calls.

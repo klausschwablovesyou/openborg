@@ -13,6 +13,8 @@ import { googleConnection, googleRead, validGoogleResource } from './google.ts'
 import { isGoogleKind } from './google-kinds.ts'
 import { serviceKinds, services, type ServiceKind } from './service-kinds.ts'
 import { discoverMCP, invokeMCP, mcpEndpoint, MCPChanged, mcpRegistration, mcpServer, type MCPTool } from './mcp.ts'
+import { openbaoConfigured } from './openbao.ts'
+import { secretSource } from './secret-source.ts'
 
 const idSchema = z.uuid()
 const serviceReadRequest = z.object({ connection: z.uuid(), resource: z.string().max(240), operation: z.string().max(24) })
@@ -63,7 +65,7 @@ export function vault(app: FastifyInstance) {
       `),
       db.query('SELECT a.id, a.action, a.created_at, a.detail, c.name, g.name AS agent FROM vault_audit a JOIN vault_credentials c ON c.id = a.credential_id LEFT JOIN agents g ON g.id = a.agent_id ORDER BY a.id DESC LIMIT 50'),
     ])
-    return { enabled: true, credentials: credentials.rows, audit: events.rows }
+    return { enabled: true, openbao: openbaoConfigured(), credentials: credentials.rows, audit: events.rows }
   })
   app.post('/api/vault', async (request, reply) => {
     const encryption = requireKey()
@@ -95,6 +97,9 @@ export function vault(app: FastifyInstance) {
     const slackBot = kind === 'slack_bot' ? slack : undefined
     const cloudToken = isCloudKind(kind) ? cloud : undefined
     const googleOAuth = isGoogleKind(kind) ? google : undefined
+    if ((github?.openbao || slackBot?.openbao || cloudToken?.openbao) && !openbaoConfigured()) {
+      throw new RuntimeError(422, 'Set the OpenBao address and read token on the server')
+    }
     const mcpTool = kind === 'mcp' ? mcp : undefined
     let approved: MCPTool | undefined
     if (mcpTool) {
@@ -108,9 +113,9 @@ export function vault(app: FastifyInstance) {
     await transaction(async client => {
       await client.query('INSERT INTO vault_credentials (id, name, kind, sealed, metadata) VALUES ($1,$2,$3,$4,$5)', [
         id, name, kind, seal(encryption, id, kind, brokered ? JSON.stringify(brokered) : value!),
-        github ? { repositories: github.repositories, source: github.doppler ? 'doppler' : 'vault' }
-          : slackBot ? { channels: slackBot.channels, source: slackBot.doppler ? 'doppler' : 'vault', notifications: slackBot.notifications }
-          : cloudToken ? { resources: cloudToken.resources, source: cloudToken.doppler ? 'doppler' : 'vault' }
+        github ? { repositories: github.repositories, source: secretSource(github) }
+          : slackBot ? { channels: slackBot.channels, source: secretSource(slackBot), notifications: slackBot.notifications }
+          : cloudToken ? { resources: cloudToken.resources, source: secretSource(cloudToken) }
           : googleOAuth ? { resources: googleOAuth.resources, source: 'vault', allowModelProcessing: true }
           : approved ? { tool: approved.name, inputSchema: approved.inputSchema, source: 'vault' } : {},
       ])

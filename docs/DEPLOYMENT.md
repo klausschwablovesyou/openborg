@@ -26,13 +26,30 @@ OpenAI documents using the ChatGPT extension from ChatGPT on the web with `@Chro
 
 ## Monitoring connectors
 
-Add the credential type in **Vault**, enter its allowed resource IDs, and choose a token or Doppler reference. Use **Test connection** to verify the first resource, then grant access to the agents that need it. The same grants apply to interactive tasks and automations.
+Add the credential type in **Vault**, enter its allowed resource IDs, and choose a token, Doppler reference, or OpenBao reference. Use **Test connection** to verify the first resource, then grant access to the agents that need it. The same grants apply to interactive tasks and automations.
 
 | Service | Scope and data |
 | --- | --- |
 | DigitalOcean | Enter numeric Droplet IDs. Use `droplet:read` for metadata and `monitoring:read` for the last hour of CPU counters. [Droplet API](https://docs.digitalocean.com/products/droplets/reference/api/droplets/) · [Monitoring API](https://docs.digitalocean.com/products/monitoring/reference/api/) |
 | Cloudflare | Enter 32-character zone IDs. Use a token with zone read access on the selected zones. Agents can read name, type, and status. [Zone API](https://developers.cloudflare.com/api/resources/zones/methods/get/) |
 | New Relic | Enter account IDs, choose US or EU, and use a NerdGraph user key whose account permissions allow reading data. The connector queries one hour of APM transaction count, error percentage, and average duration. [NerdGraph NRQL](https://docs.newrelic.com/docs/apis/nerdgraph/examples/nerdgraph-nrql-tutorial/) |
+
+## External secret stores
+
+GitHub App, Slack bot, DigitalOcean, Cloudflare, and New Relic connections can resolve their secret at use time. The OpenBorg Vault stores the reference and per-agent grants. Agent access does not confer access to the underlying secret store.
+
+- **Doppler** needs the project, config, secret name, and a read-only service token for that config. [Doppler service tokens](https://docs.doppler.com/docs/service-tokens)
+- **OpenBao** needs a server reachable over HTTPS from OpenBorg and a KV v2 engine. Set `OPENBAO_ADDR=https://bao.example.com` and `OPENBAO_TOKEN` in `.env` using a service token with `read` on only the secret paths you will reference. Apply the settings with `docker compose up -d api dispatcher`. Choose **OpenBao** in Vault and enter the KV mount, path, and string field. For example, `secret`, `openborg/cloudflare`, and `token` read `secret/data/openborg/cloudflare` and select `token`. [OpenBao Linux installation](https://openbao.org/docs/install/) · [KV v2](https://openbao.org/docs/secrets/kv/kv-v2/)
+
+For the example path, the OpenBao policy can grant the broker read access with this rule.
+
+```hcl
+path "secret/data/openborg/cloudflare" {
+  capabilities = ["read"]
+}
+```
+
+When rotating the OpenBao service token, update `.env` and recreate the API and dispatcher. Rotate referenced provider values at the secret store. OpenBorg reads their current values on the next allowed connector call.
 
 ## Google connectors
 

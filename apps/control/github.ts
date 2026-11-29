@@ -1,6 +1,6 @@
 import { createPrivateKey, sign } from 'node:crypto'
 import { z } from 'zod'
-import { dopplerReference, resolveDoppler } from './doppler.ts'
+import { externalSecret, resolveExternalSecret } from './secret-source.ts'
 
 const endpoint = 'https://api.github.com'
 const repository = z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_.-]{1,100}$/)
@@ -13,12 +13,12 @@ export const githubApp = z.object({
 })
 export type GitHubApp = z.infer<typeof githubApp>
 export const githubConnection = githubApp.omit({ privateKey: true }).and(z.union([
-  z.object({ privateKey: githubApp.shape.privateKey, doppler: z.undefined().optional() }),
-  z.object({ doppler: dopplerReference, privateKey: z.undefined().optional() }),
+  z.object({ privateKey: githubApp.shape.privateKey, doppler: z.undefined().optional(), openbao: z.undefined().optional() }),
+  externalSecret.and(z.object({ privateKey: z.undefined().optional() })),
 ]))
 
 export async function resolvedGitHubApp(connection: z.infer<typeof githubConnection>, signal: AbortSignal) {
-  const privateKey = connection.doppler ? await resolveDoppler(connection.doppler, signal) : connection.privateKey
+  const privateKey = await resolveExternalSecret(connection, signal) ?? connection.privateKey
   return githubApp.parse({ ...connection, privateKey })
 }
 export const githubRequest = z.object({

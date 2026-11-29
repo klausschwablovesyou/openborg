@@ -25,12 +25,15 @@ const labels = {
   secure_note: 'Secure note',
 }
 type Kind = keyof typeof labels
+const sources = { vault: 'OpenBorg Vault', doppler: 'Doppler', openbao: 'OpenBao' } as const
+type Source = keyof typeof sources
 type MCPTool = { name: string; description?: string; inputSchema: object; outputSchema?: object; fingerprint: string }
 type Agent = { id: string; name: string }
 type Vault = {
   enabled: boolean
+  openbao?: boolean
   credentials: {
-    id: string; name: string; kind: Kind; metadata: { repositories?: string[]; channels?: string[]; resources?: string[]; tool?: string; source?: 'vault' | 'doppler' }; revoked_at: string | null; grants: string[]
+    id: string; name: string; kind: Kind; metadata: { repositories?: string[]; channels?: string[]; resources?: string[]; tool?: string; source?: Source }; revoked_at: string | null; grants: string[]
   }[]
   audit: { id: string; name: string; action: string; detail: string; agent: string; created_at: string }[]
 }
@@ -42,7 +45,7 @@ export function Vault({ agents, close, request }: {
   const [vault, setVault] = useState<Vault>()
   const [adding, setAdding] = useState(false)
   const [kind, setKind] = useState<Kind>('github_app')
-  const [source, setSource] = useState<'vault' | 'doppler'>('vault')
+  const [source, setSource] = useState<Source>('vault')
   const [verified, setVerified] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -68,24 +71,26 @@ export function Vault({ agents, close, request }: {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
     const get = (key: string) => String(form.get(key) ?? '')
-    const doppler = source === 'doppler' ? {
+    const reference = source === 'doppler' ? { doppler: {
       token: get('dopplerToken'), project: get('dopplerProject'), config: get('dopplerConfig'), secret: get('dopplerSecret'),
-    } : undefined
+    } } : source === 'openbao' ? { openbao: {
+      mount: get('openbaoMount'), path: get('openbaoPath'), field: get('openbaoField'),
+    } } : undefined
     const data = kind === 'github_app' ? {
       connection: {
         clientId: get('clientId'), installationId: get('installationId'),
         repositories: get('repositories').split(/[\s,]+/).filter(Boolean),
-        ...(doppler ? { doppler } : { privateKey: get('privateKey') }),
+        ...(reference ?? { privateKey: get('privateKey') }),
       },
     } : kind === 'slack_bot' ? {
       slack: {
         channels: get('channels').split(/[\s,]+/).filter(Boolean), notifications: form.has('notifications'),
-        ...(doppler ? { doppler } : { token: get('botToken') }),
+        ...(reference ?? { token: get('botToken') }),
       },
     } : cloud ? {
       cloud: {
         resources: get('resources').split(/[\s,]+/).filter(Boolean), region: get('region') || 'US',
-        ...(doppler ? { doppler } : { token: get('cloudToken') }),
+        ...(reference ?? { token: get('cloudToken') }),
       },
     } : google ? {
       google: {
@@ -110,7 +115,7 @@ export function Vault({ agents, close, request }: {
       {error && <p role="alert" className="error">{error}</p>}
       {verified && <p role="status">{verified}</p>}
       {vault ? !vault.enabled ? <p>Set the vault key on your server to enable encrypted credentials.</p> : <>
-        <p>Grant agents access to selected resources. Store supported credentials here or resolve them from Doppler when needed.</p>
+        <p>Grant agents access to selected resources. Store credentials here or reference a connected secret store.</p>
         {!adding && <div><button className="primary" onClick={() => setAdding(true)}>Add credential</button></div>}
         {adding && <form className="vault-form" onSubmit={add}>
           <label>Name<input name="name" maxLength={80} placeholder="Work GitHub" required /></label>
@@ -161,14 +166,19 @@ export function Vault({ agents, close, request }: {
             </details>}
           </>}
           {kind === 'github_app' || kind === 'slack_bot' || cloud ? <>
-            <label>Secret source<select value={source} onChange={event => setSource(event.target.value as 'vault' | 'doppler')}>
-              <option value="vault">OpenBorg Vault</option><option value="doppler">Doppler</option>
+            <label>Secret source<select aria-label="Secret source" value={source} onChange={event => setSource(event.target.value as Source)}>
+              <option value="vault">{sources.vault}</option><option value="doppler">{sources.doppler}</option>
+              {vault.openbao && <option value="openbao">{sources.openbao}</option>}
             </select></label>
             {source === 'doppler' ? <>
               <label>Doppler project<input name="dopplerProject" maxLength={100} required /></label>
               <label>Doppler config<input name="dopplerConfig" maxLength={100} required /></label>
               <label>Secret name<input name="dopplerSecret" maxLength={101} required /></label>
               <label>Read-only service token<input type="password" name="dopplerToken" autoComplete="off" maxLength={306} required /></label>
+            </> : source === 'openbao' ? <>
+              <label>KV mount<input name="openbaoMount" defaultValue="secret" maxLength={100} required /></label>
+              <label>Secret path<input name="openbaoPath" placeholder="openborg/github" maxLength={500} required /></label>
+              <label>Field<input name="openbaoField" maxLength={100} required /></label>
             </> : kind === 'github_app'
               ? <label>App private key<textarea name="privateKey" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>
               : kind === 'slack_bot' ? <label>Slack bot token<input type="password" name="botToken" autoComplete="off" maxLength={404} required /></label>
@@ -178,7 +188,7 @@ export function Vault({ agents, close, request }: {
         </form>}
         {vault.credentials.length ? <ul className="vault-records">{vault.credentials.map(item => <li key={item.id}>
           <div className="key-row">
-            <div><h3>{item.name}</h3><p>{labels[item.kind]}{item.metadata.source === 'doppler' ? ' · Doppler' : ''}</p></div>
+            <div><h3>{item.name}</h3><p>{labels[item.kind]}{item.metadata.source && item.metadata.source !== 'vault' ? ' · ' + sources[item.metadata.source] : ''}</p></div>
             {item.revoked_at ? <span className="chip">Revoked</span> :
               <button disabled={busy} onClick={() => {
                 if (confirm('Revoke ' + item.name + '?')) void update(async () => { await request('/vault/' + item.id + '/revoke', {}) })

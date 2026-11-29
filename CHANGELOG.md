@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.17.0
+
+- Added self-hosted OpenBao KV v2 as a secret source for GitHub, Slack, and monitoring connectors alongside Doppler and the built-in vault.
+- Added a standing requirement to test regressions and verify the applicable GitHub Actions checks on the pushed commit.
+
 ## 0.16.2
 
 - Added web workspace links to the latest published desktop installers and verification checksums.
