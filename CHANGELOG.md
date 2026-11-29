@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Release the export lock before completing the download response.
+- Add optional Vault audit retention in the dispatcher.
 - Added emoji reactions for Slack agent conversations.
 - Added global Slack workspace setup with a separate signed event endpoint per workspace.
 - Redacted provider API keys before storing streamed run output, including keys split across chunks.
