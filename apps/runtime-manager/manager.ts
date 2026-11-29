@@ -1,0 +1,381 @@
+import { randomUUID, timingSafeEqual } from 'node:crypto'
+import { Writable } from 'node:stream'
+import { readFileSync } from 'node:fs'
+import { z } from 'zod'
+import Fastify from 'fastify'
+import Docker from 'dockerode'
+import { WebSocket, WebSocketServer } from 'ws'
+
+const app = Fastify({ bodyLimit: 128 * 1024 })
+const docker = new Docker({ socketPath: '/var/run/docker.sock' })
+const ws = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 })
+const tokens = { owner: process.env.RUNTIME_OWNER_TOKEN, run: process.env.RUNTIME_RUN_TOKEN }
+if (Object.values(tokens).some(value => !value || value.length < 32) || tokens.owner === tokens.run) {
+  throw new Error('Configure distinct random runtime tokens')
+}
+const egress = process.env.EGRESS_CONTAINER ?? 'openborg-egress'
+const image = process.env.AGENT_IMAGE ?? 'openborg-agent:local'
+const seccomp = JSON.stringify(JSON.parse(readFileSync(new URL('../../infrastructure/agent-image/chromium-seccomp.json', import.meta.url), 'utf8')))
+const workspace = '/workspace'
+const desk = 'borgdesk'
+const shell = 'borgtool'
+const display = ['DISPLAY=:1', 'XAUTHORITY=/tmp/openborg-xauth']
+// shortcut: leases live in this manager, fence them durably before supporting multiple managers.
+const leases = new Map<string, { key: string; mode: 'run' | 'owner'; until: number; clients: Set<WebSocket>; busy: boolean }>()
+const lifecycle = new Set<string>()
+const idSchema = z.uuid()
+const startSchema = z.object({
+  action: z.enum(['start', 'stop', 'restart']),
+  resolution: z.enum(['1280x800', '1600x900', '1920x1080']),
+})
+const tools = z.discriminatedUnion('name', [
+  z.object({
+    name: z.literal('web'), url: z.httpUrl().max(2000).optional(),
+    action: z.enum(['click', 'fill', 'press']).optional(),
+    selector: z.string().min(1).max(500).optional(), value: z.string().max(2000).optional(),
+  }).refine(tool => !tool.action || (!tool.url && !!tool.selector && (tool.action === 'click' || tool.value !== undefined))),
+  z.object({ name: z.literal('screenshot') }),
+  z.object({ name: z.literal('click'), x: z.int().min(0).max(1919), y: z.int().min(0).max(1079) }),
+  z.object({ name: z.literal('type'), text: z.string().min(1).max(1500).regex(/^[^\u0000-\u001f\u007f]*$/u) }),
+  z.object({ name: z.literal('key'), key: z.enum(['Return', 'Escape', 'Tab', 'BackSpace', 'Up', 'Down', 'Left', 'Right', 'ctrl+l', 'ctrl+s', 'ctrl+t', 'ctrl+w', 'alt+F4']) }),
+  z.object({ name: z.literal('shell'), command: z.string().min(1).max(6000).refine(s => !s.includes('\0')) }),
+])
+
+function authorized(mode: 'owner' | 'run', value?: string) {
+  const actual = Buffer.from(value ?? '')
+  const expected = Buffer.from('Bearer ' + tokens[mode])
+  return actual.length === expected.length && timingSafeEqual(actual, expected)
+}
+
+function state(id: string) {
+  const lease = leases.get(id)
+  if (lease && lease.until <= Date.now() && !lease.busy) {
+    for (const socket of lease.clients) socket.close(1008, 'Lease expired')
+    leases.delete(id)
+    return
+  }
+  return lease
+}
+
+const sweep = setInterval(() => {
+  for (const id of leases.keys()) state(id)
+}, 1000)
+sweep.unref()
+
+const computer = (id: string) => docker.getContainer('openborg-agent-' + id)
+const agentNetwork = (id: string) => 'openborg-agent-net-' + id
+const missing = (error: unknown) => (error as { statusCode?: number }).statusCode === 404
+const exec = async (id: string, argv: string[], user = desk, tty = false, stdin = false) =>
+  computer(id).exec({
+    Cmd: argv, AttachStdin: stdin, AttachStdout: true, AttachStderr: true, Tty: tty,
+    WorkingDir: workspace, User: user,
+    Env: user === desk ? [...display, 'HOME=/home/borgdesk'] : ['HOME=/home/borgtool'],
+  })
+
+async function capture(id: string, argv: string[], user = desk, max = 32 * 1024) {
+  const process = await exec(id, argv, user)
+  const stream = await process.start({ Tty: false, hijack: true })
+  const output: Buffer[] = []
+  const errors: Buffer[] = []
+  let size = 0
+  let errorSize = 0
+  const stdout = new Writable({ write(part: Buffer, _encoding, done) {
+    const retained = Math.max(0, max - size)
+    if (retained) output.push(part.subarray(0, retained))
+    size += part.length
+    done()
+  } })
+  const stderr = new Writable({ write(part: Buffer, _encoding, done) {
+    const retained = Math.max(0, 4096 - errorSize)
+    if (retained) errors.push(part.subarray(0, retained))
+    errorSize += part.length
+    done()
+  } })
+  docker.modem.demuxStream(stream, stdout, stderr)
+  await new Promise<void>((resolve, reject) => {
+    const deadline = setTimeout(() => stream.destroy(new Error('Guest execution timed out')), 26000)
+    const done = () => { clearTimeout(deadline); resolve() }
+    stream.once('end', done)
+    stream.once('close', done)
+    stream.once('error', error => { clearTimeout(deadline); reject(error) })
+  })
+  const status = await process.inspect()
+  return {
+    output: Buffer.concat(output), errors: Buffer.concat(errors).toString(),
+    exitCode: status.ExitCode, truncated: size > max,
+  }
+}
+
+async function checkComputer(id: string) {
+  try {
+    const details = await computer(id).inspect()
+    if (details.State.Restarting) return 'starting'
+    if (!details.State.Running) return 'stopped'
+    return (await capture(id, ['test', '-f', '/tmp/openborg-xdg/ready'])).exitCode === 0
+      ? 'running' : 'starting'
+  } catch (error) {
+    if (missing(error)) return 'stopped'
+    throw error
+  }
+}
+
+async function ensureNetwork(id: string) {
+  const network = docker.getNetwork(agentNetwork(id))
+  try {
+    await network.inspect()
+  } catch (error) {
+    if (!missing(error)) throw error
+    const start = Number.parseInt(id.slice(0, 4), 16)
+    for (let attempt = 0; ; attempt++) {
+      const slot = ((start + attempt) % 8192) * 16
+      const subnet = '198.' + (18 + (slot >>> 16)) + '.' + ((slot >>> 8) & 255) + '.' + (slot & 255) + '/28'
+      try {
+        // Keep small agent networks out of Docker's default pool and Tailscale's address range.
+        await docker.createNetwork({
+          Name: agentNetwork(id), Driver: 'bridge', Internal: true, EnableIPv6: false,
+          IPAM: { Config: [{ Subnet: subnet }] },
+          Options: { 'com.docker.network.bridge.gateway_mode_ipv4': 'isolated' },
+          Labels: { 'org.openborg.agent': id },
+        })
+        break
+      } catch (failure) {
+        const reason = failure instanceof Error ? failure.message : ''
+        if (attempt >= 31 || !/overlap|pool has been allocated/i.test(reason)) throw failure
+      }
+    }
+  }
+  const proxy = await docker.getContainer(egress).inspect()
+  if (!proxy.NetworkSettings.Networks[agentNetwork(id)]) {
+    await network.connect({ Container: proxy.Id, EndpointConfig: { Aliases: ['egress'] } })
+  }
+}
+
+async function start(id: string, resolution: string) {
+  await ensureNetwork(id)
+  let current
+  try {
+    current = await computer(id).inspect()
+  } catch (error) {
+    if (!missing(error)) throw error
+  }
+  if (current?.State.Running) return
+  const desired = await docker.getImage(image).inspect()
+  if (current && current.Image !== desired.Id) {
+    await computer(id).remove()
+    current = undefined
+  }
+  if (!current) {
+    await docker.createContainer({
+      name: 'openborg-agent-' + id, Image: desired.Id, User: desk,
+      Labels: { 'org.openborg.agent': id },
+      Env: ['OPENBORG_RESOLUTION=' + resolution, 'HTTP_PROXY=http://egress:3128', 'HTTPS_PROXY=http://egress:3128',
+        'http_proxy=http://egress:3128', 'https_proxy=http://egress:3128'],
+      HostConfig: {
+        NetworkMode: agentNetwork(id), Init: false, ReadonlyRootfs: true,
+        CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges', 'seccomp=' + seccomp],
+        Memory: 1536 * 1024 * 1024, NanoCpus: 2_000_000_000, PidsLimit: 512, ShmSize: 256 * 1024 * 1024,
+        Tmpfs: { '/tmp': 'rw,nosuid,nodev,size=256m', '/run': 'rw,nosuid,nodev,size=16m' },
+        Mounts: [
+          { Type: 'volume', Source: 'openborg-home-' + id, Target: '/home/borgdesk' },
+          { Type: 'volume', Source: 'openborg-workspace-' + id, Target: workspace },
+        ],
+        RestartPolicy: { Name: 'unless-stopped' },
+        LogConfig: { Type: 'local', Config: { 'max-size': '2m', 'max-file': '2' } },
+      },
+    })
+  }
+  await computer(id).start()
+}
+
+app.addHook('onRequest', async (request, reply) => {
+  if (request.url === '/health') return
+  const permission = request.url.includes('/tools/') ? 'run' : request.url.includes('/lease') ? undefined : 'owner'
+  const header = request.headers.authorization
+  if (permission ? !authorized(permission, header) : !authorized('owner', header) && !authorized('run', header)) {
+    return reply.code(401).send({ error: 'Unauthorized' })
+  }
+})
+app.setErrorHandler((error, request, reply) => {
+  if (error instanceof z.ZodError) return reply.code(400).send({ error: 'Invalid runtime request' })
+  request.log.error({ code: (error as { statusCode?: number }).statusCode }, 'Runtime operation failed')
+  return reply.code(503).send({ error: 'Runtime operation failed' })
+})
+app.get('/health', async () => {
+  await docker.ping()
+  return { ready: true }
+})
+app.get<{ Params: { id: string } }>('/agents/:id', async request => {
+  const id = idSchema.parse(request.params.id)
+  return { status: await checkComputer(id), ownerControl: state(id)?.mode === 'owner' }
+})
+app.post<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  const { action, resolution } = startSchema.parse(request.body)
+  if (lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'Release control or cancel the active run first' })
+  lifecycle.add(id)
+  try {
+    if (action !== 'start') {
+      await computer(id).stop({ t: 4 }).catch(error => {
+        if (!missing(error) && (error as { statusCode?: number }).statusCode !== 304) throw error
+      })
+    }
+    if (action !== 'stop') await start(id, resolution)
+    return { status: await checkComputer(id), ownerControl: false }
+  } finally {
+    lifecycle.delete(id)
+  }
+})
+app.post<{ Params: { id: string } }>('/agents/:id/lease', async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  const { mode } = z.object({ mode: z.enum(['run', 'owner']) }).parse(request.body)
+  if (!authorized(mode, request.headers.authorization)) return reply.code(403).send({ error: 'Invalid lease role' })
+  if (lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'The computer is already in use' })
+  const lease = { mode, key: randomUUID(), until: Date.now() + (mode === 'owner' ? 10 : 6) * 60_000, clients: new Set<WebSocket>(), busy: false }
+  leases.set(id, lease)
+  try {
+    if (await checkComputer(id) === 'running') return { key: lease.key, until: lease.until }
+    leases.delete(id)
+    return reply.code(409).send({ error: 'Start the computer and wait for its desktop' })
+  } catch (error) {
+    leases.delete(id)
+    throw error
+  }
+})
+app.delete<{ Params: { id: string; key: string } }>('/agents/:id/lease/:key', async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  const lease = state(id)
+  if (lease?.key !== request.params.key) return reply.code(204).send()
+  if (!authorized(lease.mode, request.headers.authorization)) return reply.code(403).send({ error: 'Invalid lease role' })
+  if (lease.busy) return reply.code(409).send({ error: 'A tool is still finishing' })
+  for (const client of lease.clients) client.terminate()
+  if (lease.mode === 'owner') {
+    await capture(id, ['pkill', '-KILL', '-u', shell], shell).catch(() => {})
+  }
+  leases.delete(id)
+  return reply.code(204).send()
+})
+
+app.post<{ Params: { id: string; key: string } }>('/agents/:id/tools/:key', async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  const lease = state(id)
+  const tool = tools.parse(request.body)
+  if (lease?.mode !== 'run' || lease.key !== request.params.key || lease.busy) {
+    return reply.code(409).send({ error: 'An active run lease is required' })
+  }
+  lease.busy = true
+  try {
+    switch (tool.name) {
+      case 'screenshot': {
+        const frame = await capture(id, ['timeout', '12', 'import', '-window', 'root', '-quality', '68', 'jpeg:-'], desk, 2 * 1024 * 1024)
+        if (frame.exitCode || frame.truncated) throw new Error('Screenshot failed')
+        return { image: frame.output.toString('base64') }
+      }
+      case 'web': {
+        const result = await capture(id, ['timeout', '24', '/bin/sh', '-c',
+          'printf "%s" "$1" | socat - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down',
+          'openborg', JSON.stringify(tool)])
+        if (result.exitCode || result.truncated) return { text: 'Browser automation failed' }
+        return { text: result.output.toString() }
+      }
+      case 'shell': {
+        try {
+          const result = await capture(id, ['timeout', '--kill-after=2', '18', '/bin/bash', '-c', tool.command], shell)
+          return { text: JSON.stringify({ stdout: result.output.toString(), stderr: result.errors, exitCode: result.exitCode, truncated: result.truncated }) }
+        } finally {
+          await capture(id, ['pkill', '-KILL', '-u', shell], shell)
+        }
+      }
+      case 'click':
+        return await input(id, ['mousemove', String(tool.x), String(tool.y), 'click', '1'])
+      case 'type':
+        return await input(id, ['type', '--clearmodifiers', '--delay', '1', '--', tool.text])
+      case 'key':
+        return await input(id, ['key', '--clearmodifiers', tool.key])
+    }
+  } finally {
+    lease.busy = false
+  }
+})
+
+async function input(id: string, args: string[]) {
+  const result = await capture(id, ['timeout', '10', 'xdotool', ...args])
+  return { text: result.exitCode === 0 ? 'Desktop input sent' : 'Desktop input failed' }
+}
+
+app.server.on('upgrade', (req, socket, head) => {
+  const path = new URL(req.url ?? '/', 'http://runtime').pathname
+  const match = /^\/agents\/([0-9a-f-]+)\/(watch|control|terminal)$/.exec(path)
+  if (!match || !idSchema.safeParse(match[1]).success || !authorized('owner', req.headers.authorization)) {
+    socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+    return
+  }
+  const [, id, mode] = match
+  const lease = state(id)
+  if ((mode === 'watch' && lease?.mode === 'owner') || (mode !== 'watch' &&
+      (lease?.mode !== 'owner' || lease.key !== req.headers['x-openborg-lease']))) {
+    socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+    return
+  }
+  ws.handleUpgrade(req, socket, head, async client => {
+    if (mode === 'watch') {
+      let viewers = watchers.get(id)
+      if (!viewers) watchers.set(id, viewers = new Set())
+      viewers.add(client)
+      client.on('close', () => {
+        viewers.delete(client)
+        if (!viewers.size) watchers.delete(id)
+      })
+    } else {
+      lease?.clients.add(client)
+      client.on('close', () => lease?.clients.delete(client))
+    }
+    client.on('error', () => client.terminate())
+    let forward: ((data: Buffer) => void) | undefined
+    const pending: Buffer[] = []
+    let pendingSize = 0
+    client.on('message', data => {
+      if (!Buffer.isBuffer(data)) return
+      if (forward) return forward(data)
+      pendingSize += data.length
+      if (pendingSize > 128 * 1024) client.terminate()
+      else pending.push(data)
+    })
+    try {
+      const argv = mode === 'terminal' ? ['/bin/bash', '-l']
+        : ['socat', '-', 'UNIX-CONNECT:/tmp/openborg-xdg/' + (mode === 'watch' ? 'watch.sock' : 'control.sock')]
+      const process = await exec(id, argv, desk, mode === 'terminal', true)
+      const stream = await process.start({ Tty: mode === 'terminal', hijack: true, stdin: true })
+      if (client.readyState !== WebSocket.OPEN) return stream.destroy()
+      stream.on('error', () => client.terminate())
+      stream.on('end', () => client.close())
+      client.on('close', () => stream.destroy())
+      if (mode === 'terminal') await process.resize({ h: 25, w: 90 }).catch(() => {})
+      const output = new Writable({ write(chunk: Buffer, _encoding, done) {
+        if (client.readyState !== WebSocket.OPEN || client.bufferedAmount > 4 * 1024 * 1024) client.terminate()
+        else client.send(chunk)
+        done()
+      } })
+      if (mode === 'terminal') stream.pipe(output)
+      else docker.modem.demuxStream(stream, output, new Writable({ write(_chunk, _encoding, done) { done() } }))
+      forward = data => { if (!stream.write(data)) client.terminate() }
+      for (const data of pending) forward(data)
+      pending.length = 0
+    } catch {
+      client.close(1011, 'Desktop computer unavailable')
+    }
+  })
+})
+const watchers = new Map<string, Set<WebSocket>>()
+app.addHook('onSend', async (request, reply) => {
+  if (request.method === 'POST' && request.url.endsWith('/lease') && reply.statusCode === 200) {
+    const id = (request.params as { id: string }).id
+    if (state(id)?.mode === 'owner') for (const client of watchers.get(id) ?? []) client.terminate()
+  }
+})
+
+const networks = await docker.listNetworks({ filters: { label: ['org.openborg.agent'] } })
+for (const network of networks) {
+  const id = network.Labels?.['org.openborg.agent']
+  if (id && network.Name === agentNetwork(id) && idSchema.safeParse(id).success) await ensureNetwork(id)
+}
+await app.listen({ host: '0.0.0.0', port: 3091 })

@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+export DISPLAY=:1 XAUTHORITY=/tmp/openborg-xauth XDG_RUNTIME_DIR=/tmp/openborg-xdg
+umask 007
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+touch "$XAUTHORITY"
+chmod 600 "$XAUTHORITY"
+xauth -f "$XAUTHORITY" add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$(mcookie)"
+Xvfb "$DISPLAY" -screen 0 "${OPENBORG_RESOLUTION:-1280x800}x24" -nolisten tcp -auth "$XAUTHORITY" &
+for n in $(seq 1 50); do
+  xdotool getdisplaygeometry >/dev/null 2>&1 && break
+  sleep 0.1
+done
+xdotool getdisplaygeometry >/dev/null
+dbus-launch --exit-with-session xfce4-session &
+x11vnc -quiet -display "$DISPLAY" -rfbport 0 -unixsock "$XDG_RUNTIME_DIR/watch.sock" -forever -shared -viewonly -noclipboard -nopw &
+x11vnc -quiet -display "$DISPLAY" -rfbport 0 -unixsock "$XDG_RUNTIME_DIR/control.sock" -forever -shared -noclipboard -nopw &
+exec node /opt/openborg/browser.mjs

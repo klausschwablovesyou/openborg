@@ -1,0 +1,39 @@
+import { createServer } from 'node:http'
+
+function call(id, name, input) {
+  return { type: 'tool_use', id, name, input }
+}
+createServer(async (request, response) => {
+  if (request.url !== '/v1/messages') return response.writeHead(404).end()
+  const chunks = []
+  for await (const chunk of request) chunks.push(chunk)
+  const { messages, model } = JSON.parse(Buffer.concat(chunks).toString())
+  const last = messages.at(-1).content
+  const priorAssistantTurns = messages.filter(message => message.role === 'assistant').length
+  let block
+  if (!priorAssistantTurns) {
+    block = call('toolu_web', 'web', { url: 'http://openborg.test/' })
+  } else if (priorAssistantTurns === 1) {
+    const text = last[0].content[0].text
+    if (!text.includes('OpenBorg Fixture')) return response.writeHead(422).end()
+    block = call('toolu_shell', 'shell', { command: "printf 'OpenBorg Fixture\n' > /workspace/report.txt && cat /workspace/report.txt" })
+  } else if (priorAssistantTurns === 2) {
+    if (!last[0].content[0].text.includes('OpenBorg Fixture')) return response.writeHead(422).end()
+    block = call('toolu_screen', 'screenshot', {})
+  } else {
+    if (last[0].content[0].source?.media_type !== 'image/jpeg' || last[0].content[0].source.data.length < 100) {
+      return response.writeHead(422).end()
+    }
+    block = { type: 'text', text: 'OpenBorg Fixture saved to /workspace/report.txt.' }
+  }
+  const event = (type, body) => response.write('event: ' + type + '\ndata: ' + JSON.stringify({ type, ...body }) + '\n\n')
+  const tool = block.type === 'tool_use'
+  response.writeHead(200, { 'content-type': 'text/event-stream' })
+  event('message_start', { message: { id: 'msg_smoke', type: 'message', role: 'assistant', content: [], stop_reason: null, stop_sequence: null, model, usage: { input_tokens: 1, output_tokens: 0 } } })
+  event('content_block_start', { index: 0, content_block: { ...block, ...(tool ? { input: {} } : { text: '' }) } })
+  event('content_block_delta', { index: 0, delta: tool ? { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } : { type: 'text_delta', text: block.text } })
+  event('content_block_stop', { index: 0 })
+  event('message_delta', { delta: { stop_reason: tool ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } })
+  event('message_stop', {})
+  response.end()
+}).listen(8080, '0.0.0.0')

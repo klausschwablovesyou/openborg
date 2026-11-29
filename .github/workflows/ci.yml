@@ -1,0 +1,32 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  slice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run check && npm test && npm run build
+      - name: Build and test the Compose slice
+        run: |
+          {
+            printf 'OPENBORG_PASSWORD=%s\n' "$(openssl rand -hex 18)"
+            printf 'RUNTIME_OWNER_TOKEN=%s\n' "$(openssl rand -hex 32)"
+            printf 'RUNTIME_RUN_TOKEN=%s\n' "$(openssl rand -hex 32)"
+            printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
+          } > .env
+          docker compose -f docker-compose.yml -f tests/compose.yml up --build -d
+          node --env-file=.env tests/smoke.mjs
+      - name: Diagnose a failed run
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail=40
+          docker ps -aq --filter label=org.openborg.agent | xargs -r -n1 docker logs --tail=35

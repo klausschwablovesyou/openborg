@@ -1,0 +1,232 @@
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+import Fastify, { type FastifyReply } from 'fastify'
+import staticFiles from '@fastify/static'
+import { WebSocket, WebSocketServer } from 'ws'
+import { z } from 'zod'
+import { db, migrate } from './db.ts'
+import { passkeys } from './passkeys.ts'
+import { runtime, RuntimeError, runtimeAuthorization, runtimeWs } from './runtime.ts'
+
+const app = Fastify({ bodyLimit: 32 * 1024 })
+const publicOrigin = new URL(process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080').origin
+const ownerPassword = process.env.OPENBORG_PASSWORD
+if (!ownerPassword || ownerPassword.length < 16) throw new Error('Set OPENBORG_PASSWORD to at least 16 characters')
+if (!publicOrigin.startsWith('https:') && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(publicOrigin)) {
+  throw new Error('HTTPS is required outside localhost')
+}
+const authHash = (value: string) => createHash('sha256').update(value).digest('hex')
+const passwordHash = authHash(ownerPassword)
+const sessionDigest = (value: string) => authHash(value + ':' + passwordHash)
+const maxAge = 12 * 60 * 60
+const sessions = new Map<string, Set<WebSocket>>()
+const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 })
+const cookieOptions = '; Path=/; HttpOnly; SameSite=Strict' + (publicOrigin.startsWith('https:') ? '; Secure' : '')
+
+const hashSession = (header?: string) => {
+  const value = /(?:^|;\s*)openborg_session=([0-9a-f]{64})(?:;|$)/.exec(header ?? '')?.[1]
+  return value && sessionDigest(value)
+}
+async function session(header?: string) {
+  const hash = hashSession(header)
+  if (!hash) return
+  const { rows } = await db.query('SELECT expires_at FROM owner_sessions WHERE token_hash = $1 AND expires_at > now()', [hash])
+  if (rows[0]) return { hash, until: new Date(rows[0].expires_at).getTime() }
+}
+async function getAgent(value: string) {
+  const id = z.uuid().parse(value)
+  const { rows } = await db.query<{ id: string; name: string; resolution: string }>('SELECT id, name, resolution FROM agents WHERE id = $1', [id])
+  if (!rows[0]) throw new RuntimeError(404, 'Agent not found')
+  return rows[0]
+}
+
+app.setErrorHandler((err, request, reply) => {
+  if (err instanceof z.ZodError) return reply.code(400).send({ error: err.issues[0].message })
+  if (err instanceof RuntimeError) return reply.code(err.status).send({ error: err.message })
+  const error = err as { code?: string; statusCode?: number }
+  if (error.statusCode && error.statusCode < 500) return reply.code(error.statusCode).send({ error: 'Invalid request' })
+  request.log.error({ code: error.code }, 'Request failed')
+  return reply.code(500).send({ error: 'Request failed' })
+})
+app.addHook('onRequest', async (request, reply) => {
+  reply.header('X-Content-Type-Options', 'nosniff').header('X-Frame-Options', 'DENY')
+    .header('Referrer-Policy', 'no-referrer')
+    .header('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' " + publicOrigin.replace(/^http/, 'ws') + "; worker-src 'self' blob:; frame-ancestors 'none'")
+  const path = request.url.split('?')[0]
+  if (!path.startsWith('/api/')) return
+  reply.header('Cache-Control', 'no-store')
+  if (request.method !== 'GET' && request.headers.origin !== publicOrigin) {
+    return reply.code(403).send({ error: 'Request origin rejected' })
+  }
+  if (!publicPaths.has(path) && !await session(request.headers.cookie)) {
+    return reply.code(401).send({ error: 'Sign in required' })
+  }
+})
+
+const publicPaths = new Set(['/api/login', '/api/passkeys/auth/start', '/api/passkeys/auth/finish'])
+
+app.post('/api/login', async (request, reply) => {
+  const { password } = z.object({ password: z.string().max(1000) }).parse(request.body)
+  // shortcut: a single-owner login needs only a process-wide delay until remote multi-user accounts are added.
+  await new Promise(resolve => setTimeout(resolve, 300))
+  if (!timingSafeEqual(Buffer.from(passwordHash), Buffer.from(authHash(password)))) {
+    return reply.code(401).send({ error: 'Invalid password' })
+  }
+  return issueSession(reply)
+})
+async function issueSession(reply: FastifyReply) {
+  const bearer = randomBytes(32).toString('hex')
+  await db.query('DELETE FROM owner_sessions WHERE expires_at <= now()')
+  await db.query("INSERT INTO owner_sessions VALUES ($1, now() + interval '12 hours')", [sessionDigest(bearer)])
+  return reply.header('Set-Cookie', 'openborg_session=' + bearer + cookieOptions + '; Max-Age=' + maxAge).send({ signedIn: true })
+}
+passkeys(app, publicOrigin, hashSession, issueSession)
+app.post('/api/logout', async (request, reply) => {
+  const hash = hashSession(request.headers.cookie)
+  await db.query('DELETE FROM owner_sessions WHERE token_hash = $1', [hash])
+  if (hash) for (const client of sessions.get(hash) ?? []) client.terminate()
+  return reply.header('Set-Cookie', 'openborg_session=' + cookieOptions + '; Max-Age=0').code(204).send()
+})
+app.get('/health', async () => {
+  await db.query('SELECT 1')
+  return { ready: true }
+})
+
+app.get('/api/agents', async () => {
+  const result = await db.query('SELECT id, name, model, resolution FROM agents ORDER BY created_at')
+  return result.rows
+})
+app.post('/api/agents', async (request, reply) => {
+  const { name, instructions, model, resolution } = z.object({
+    name: z.string().trim().min(1).max(80),
+    instructions: z.string().max(4000).default(''),
+    model: z.string().trim().max(100).regex(/^[a-zA-Z0-9_.:-]*$/).default(''),
+    resolution: z.enum(['1280x800', '1600x900', '1920x1080']).default('1280x800'),
+  }).parse(request.body)
+  const result = await db.query(
+    'INSERT INTO agents (id, name, instructions, model, resolution) VALUES ($1,$2,$3,$4,$5) RETURNING id,name,model,resolution',
+    [randomUUID(), name, instructions, model || process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6', resolution],
+  )
+  return reply.code(201).send(result.rows[0])
+})
+app.get<{ Params: { id: string } }>('/api/agents/:id/computer', async request => {
+  const agent = await getAgent(request.params.id)
+  return runtime('/agents/' + agent.id)
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/computer', async request => {
+  const agent = await getAgent(request.params.id)
+  const body = z.object({ action: z.enum(['start', 'stop', 'restart']) }).parse(request.body)
+  return runtime('/agents/' + agent.id, 'POST', { ...body, resolution: agent.resolution })
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/takeover', async request => {
+  const { id } = await getAgent(request.params.id)
+  await db.query("UPDATE runs SET status = 'cancelled', finished_at = now() WHERE agent_id = $1 AND status = 'queued'", [id])
+  await db.query("UPDATE runs SET cancel_requested = true WHERE agent_id = $1 AND status = 'running'", [id])
+  return runtime('/agents/' + id + '/lease', 'POST', { mode: 'owner' })
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/release', async (request, reply) => {
+  const { id } = await getAgent(request.params.id)
+  const { key } = z.object({ key: z.uuid() }).parse(request.body)
+  await runtime('/agents/' + id + '/lease/' + key, 'DELETE')
+  return reply.code(204).send()
+})
+app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
+  const { id } = await getAgent(request.params.id)
+  const result = await db.query(`
+    SELECT id, prompt, output, activity, status, error, created_at, cancel_requested
+    FROM runs WHERE agent_id = $1 ORDER BY created_at DESC LIMIT 40
+  `, [id])
+  return result.rows.reverse()
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/runs', async (request, reply) => {
+  const { id } = await getAgent(request.params.id)
+  const { prompt } = z.object({ prompt: z.string().trim().min(1).max(10000) }).parse(request.body)
+  const computer = await runtime<{ status: string; ownerControl: boolean }>('/agents/' + id)
+  if (computer.status !== 'running' || computer.ownerControl) throw new RuntimeError(409, 'Start the computer and release takeover before running a task')
+  try {
+    const run = await db.query(
+      "INSERT INTO runs (id, agent_id, prompt, status) VALUES ($1,$2,$3,'queued') RETURNING id, status",
+      [randomUUID(), id, prompt],
+    )
+    return reply.code(201).send(run.rows[0])
+  } catch (error) {
+    if ((error as { code?: string }).code === '23505') throw new RuntimeError(409, 'This agent already has an active run')
+    throw error
+  }
+})
+app.post<{ Params: { id: string; run: string } }>('/api/agents/:id/runs/:run/cancel', async (request, reply) => {
+  const { id } = await getAgent(request.params.id)
+  const run = z.uuid().parse(request.params.run)
+  const { rowCount } = await db.query(`
+    UPDATE runs SET cancel_requested = true,
+      finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END,
+      status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END
+    WHERE agent_id = $1 AND id = $2 AND status IN ('queued','running')
+  `, [id, run])
+  if (!rowCount) throw new RuntimeError(409, 'The run is no longer active')
+  return reply.code(204).send()
+})
+
+app.server.on('upgrade', async (req, socket, head) => {
+  socket.on('error', () => socket.destroy())
+  try {
+    const url = new URL(req.url ?? '/', 'http://internal')
+    const match = /^\/ws\/agents\/([0-9a-f-]+)\/(watch|control|terminal)$/.exec(url.pathname)
+    if (!match || req.headers.origin !== publicOrigin) throw new Error('Origin rejected')
+    const owner = await session(req.headers.cookie)
+    if (!owner) throw new Error('Authentication required')
+    const { id } = await getAgent(match[1])
+    const mode = match[2]
+    const key = mode === 'watch' ? '' : z.uuid().parse(url.searchParams.get('lease'))
+    const upstream = new WebSocket(runtimeWs('/agents/' + id + '/' + mode), {
+      headers: { ...runtimeAuthorization, 'x-openborg-lease': key }, handshakeTimeout: 5000,
+    })
+    let forwarding = false
+    const deny = () => {
+      if (forwarding) socket.destroy()
+      else if (!socket.writableEnded) socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+    }
+    upstream.on('error', deny)
+    upstream.on('unexpected-response', (_request, response) => {
+      response.resume()
+      deny()
+      upstream.terminate()
+    })
+    socket.once('close', () => upstream.terminate())
+    upstream.on('open', () => {
+      if (socket.destroyed) return upstream.terminate()
+      forwarding = true
+      wss.handleUpgrade(req, socket, head, client => {
+        const active = sessions.get(owner.hash) ?? new Set<WebSocket>()
+        sessions.set(owner.hash, active)
+        active.add(client)
+        const timer = setTimeout(() => client.close(1008, 'Session expired'), Math.max(0, owner.until - Date.now()))
+        const forward = (source: WebSocket, destination: WebSocket) => {
+          source.on('message', (data, binary) => {
+            if (destination.readyState === WebSocket.OPEN && destination.bufferedAmount < 4 * 1024 * 1024) {
+              destination.send(data, { binary })
+            } else {
+              source.terminate()
+            }
+          })
+        }
+        forward(client, upstream)
+        forward(upstream, client)
+        upstream.on('close', () => client.close())
+        client.on('error', () => client.terminate())
+        client.on('close', () => {
+          clearTimeout(timer)
+          upstream.terminate()
+          active.delete(client)
+          if (!active.size) sessions.delete(owner.hash)
+        })
+      })
+    })
+  } catch {
+    socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+  }
+})
+
+await migrate()
+await app.register(staticFiles, { root: fileURLToPath(new URL('../web/dist', import.meta.url)) })
+await app.listen({ host: '0.0.0.0', port: 4080 })

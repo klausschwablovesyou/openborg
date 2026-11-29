@@ -1,6 +1,6 @@
 # Implementation roadmap
 
-Work starts after architecture approval. Measure success through the normal web and Compose entry points.
+The first vertical slice is available through Docker Compose. The checklist below tracks remaining verification and the path to the full MVP.
 
 ## 1. Remote computer
 
@@ -12,11 +12,11 @@ Work starts after architecture approval. Measure success through the normal web 
 
 ## 2. Claude vertical slice
 
-1. Spike the Agent SDK with a minimal environment and an explicit tool set. Verify native tool denial, provider-key custody, abort and sanitized event delivery. Switch to a direct Messages API adapter if the SDK fails those checks.
+1. The first slice uses the direct Anthropic Messages API with a fixed tool list and no provider key inside the guest. Keep the Agent SDK as an adapter candidate and evaluate its native tool isolation before adding it.
 2. Wire persistent conversations and runs, live events, history, bounded worker tools and cancellation. Add navigation and page inspection against the selected profile. Expose desktop screenshots, pointer coordinates, clicks, typing and key combinations so the agent can drive visible applications across the full desktop.
-3. Exercise takeover during a run and resume from durable history. Expose task status, failures and artifacts in the agent workspace.
+3. Exercise takeover during an active run and resume with a new turn from durable history. Extend the workspace file and artifact views in Phase 3.
 
-**Acceptance:** Create an agent → launch its remote computer → watch its desktop → ask Claude to open a controlled website and save a factual result to the workspace → observe Chromium and verify the result in the desktop, run history, and filesystem. Have Claude operate an XFCE application through desktop input and verify its visible state change. Repeat with the browser tab closed and reconnect to the live or completed run. Use a narrow live-provider smoke test and a controlled deterministic end-to-end test in CI.
+**Acceptance:** Create an agent → launch its remote computer → watch its desktop → ask Claude to open a controlled website and save a factual result to the workspace → observe Chromium and verify the result in the desktop, run history, and filesystem. Have Claude operate an XFCE application through desktop input and verify its visible state change. Repeat with the browser tab closed and reconnect to the live or completed run. CI exercises the real worker and application using a local protocol-compatible Claude fixture and test site. A live-provider smoke run requires an operator-supplied Anthropic API key.
 
 ## 3. Multiple agents, profiles, and vault
 
@@ -37,7 +37,7 @@ Work starts after architecture approval. Measure success through the normal web 
 
 ## 5. Release and production readiness
 
-- Ship a documented Compose install and the single-command Droplet and EC2 installers. Test provisioning, repeat deployment, readiness reporting, and upgrade behavior on fresh accounts and on existing installations. App Platform and Fargate remain separately evaluated deployment paths.
+- Ship a documented Compose install and the single-command Droplet and EC2 installers. Test provisioning, repeat deployment, readiness reporting, and upgrade behavior on fresh accounts and on existing installations. App Platform, Fargate, and native Cloudflare Containers or Sandboxes remain separately evaluated deployment paths. Cloudflare Tunnel and private Tailscale Serve ingress are available with Compose.
 - Ship a desktop launcher for the existing web workspace. Verify desktop viewing, full keyboard and pointer takeover, scaling, reconnect, and authentication on macOS, Linux, and Windows for remote servers and supported local Docker setups. Publish signed, prebuilt installers and checksums from a tagged GitHub Actions release workflow.
 - Validate disk quota enforcement, outbound network restrictions, provider and vault redaction, audit retention, emergency stop, load with concurrent workers, and recovery behavior.
 - Add release CI with pinned images, multi-architecture checks for supported targets, migration verification, dependency license checks, and automated install smoke tests. Document HTTPS, health checks, structured logs, backup/restore, upgrades and rollback. Restore a database, browser profile, workspace and vault onto a fresh host before release.

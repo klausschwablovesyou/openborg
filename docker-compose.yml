@@ -1,0 +1,89 @@
+name: openborg
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: openborg
+      POSTGRES_DB: openborg
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate a PostgreSQL password}
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openborg -d openborg"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  agent-image:
+    build:
+      context: .
+      dockerfile: infrastructure/agent-image/Dockerfile
+    image: openborg-agent:local
+    entrypoint: ["/bin/true"]
+    restart: "no"
+
+  egress:
+    <<: &application
+      build: .
+      image: openborg-control:local
+      restart: unless-stopped
+    container_name: openborg-egress
+    command: ["node", "apps/runtime-manager/egress.ts"]
+    networks: [outbound]
+
+  runtime:
+    <<: *application
+    user: "0:0"
+    command: ["node", "apps/runtime-manager/manager.ts"]
+    environment:
+      RUNTIME_OWNER_TOKEN: ${RUNTIME_OWNER_TOKEN:?Generate an owner runtime token}
+      RUNTIME_RUN_TOKEN: ${RUNTIME_RUN_TOKEN:?Generate a dispatcher runtime token}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      agent-image:
+        condition: service_completed_successfully
+      egress:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3091/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  api:
+    <<: *application
+    environment:
+      DATABASE_URL: &database "postgres://openborg:${POSTGRES_PASSWORD}@db:5432/openborg"
+      RUNTIME_TOKEN: ${RUNTIME_OWNER_TOKEN}
+      OPENBORG_PASSWORD: ${OPENBORG_PASSWORD:?Set the OpenBorg owner password}
+      OPENBORG_ORIGIN: ${OPENBORG_ORIGIN:-http://localhost:4080}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-6}
+    ports:
+      - "127.0.0.1:${OPENBORG_PORT:-4080}:4080"
+    depends_on: &ready
+      db:
+        condition: service_healthy
+      runtime:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4080/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  dispatcher:
+    <<: *application
+    command: ["node", "apps/control/dispatcher.ts"]
+    stop_grace_period: 40s
+    environment:
+      DATABASE_URL: *database
+      RUNTIME_TOKEN: ${RUNTIME_RUN_TOKEN}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on: *ready
+
+networks:
+  outbound: {}
+volumes:
+  postgres:

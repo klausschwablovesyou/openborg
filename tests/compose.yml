@@ -1,0 +1,18 @@
+services:
+  egress:
+    command: ["node", "/test-proxy.mjs"]
+    volumes:
+      - ./tests/proxy-fixture.mjs:/test-proxy.mjs:ro
+  claude-fixture:
+    image: openborg-control:local
+    pull_policy: never
+    command: ["node", "/fixture.mjs"]
+    volumes:
+      - ./tests/claude-fixture.mjs:/fixture.mjs:ro
+  dispatcher:
+    environment:
+      ANTHROPIC_API_KEY: test-only
+      ANTHROPIC_BASE_URL: http://claude-fixture:8080
+    depends_on:
+      claude-fixture:
+        condition: service_started

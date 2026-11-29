@@ -1,0 +1,18 @@
+FROM node:24-trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    chromium ca-certificates curl dbus-x11 git imagemagick procps socat tini \
+    x11vnc xauth xdotool xfce4 xfce4-terminal xvfb \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 1100 workspace \
+    && useradd -u 1101 -m -g workspace -s /bin/bash borgdesk \
+    && useradd -u 1102 -M -g workspace -s /bin/bash borgtool \
+    && install -d -o borgdesk -g workspace -m 2770 /workspace /home/borgdesk/.config \
+    && install -d -o borgtool -g workspace -m 700 /home/borgtool \
+    && touch /workspace/.keep \
+    && mkdir /opt/openborg
+WORKDIR /opt/openborg
+RUN npm install --no-save --omit=dev playwright-core@1.65.1 \
+    && ln -s /opt/openborg/node_modules/.bin/playwright-core /usr/local/bin/playwright
+COPY infrastructure/agent-image/desktop.sh infrastructure/agent-image/browser.mjs ./
+USER borgdesk
+ENTRYPOINT ["tini", "-g", "--", "/opt/openborg/desktop.sh"]

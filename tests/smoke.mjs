@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict'
+import { setTimeout as wait } from 'node:timers/promises'
+import WebSocket from 'ws'
+
+const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
+const password = process.env.OPENBORG_PASSWORD
+assert.ok(password, 'Set OPENBORG_PASSWORD for the smoke test')
+let cookie = ''
+async function call(path, data, { status, requestOrigin = origin } = {}) {
+  const response = await fetch(origin + path, {
+    method: data ? 'POST' : 'GET',
+    headers: { cookie, origin: requestOrigin, ...(data ? { 'content-type': 'application/json' } : {}) },
+    body: data ? JSON.stringify(data) : undefined,
+    signal: AbortSignal.timeout(40000),
+  })
+  if (response.headers.has('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0]
+  const body = response.status === 204 ? undefined : await response.json()
+  assert.equal(response.status, status ?? (response.ok ? response.status : 200), JSON.stringify(body))
+  return body
+}
+async function until(check, label, ms = 45000) {
+  const stop = Date.now() + ms
+  while (Date.now() < stop) {
+    const result = await check()
+    if (result) return result
+    await wait(500)
+  }
+  throw new Error('Timed out waiting for ' + label)
+}
+function websocket(path, prefix, send) {
+  return new Promise((resolve, reject) => {
+    const client = new WebSocket(origin.replace(/^http/, 'ws') + path, { headers: { origin, cookie } })
+    const timeout = setTimeout(() => { client.terminate(); reject(Error('Socket timed out: ' + path)) }, 10000)
+    let content = ''
+    let matched = false
+    client.on('error', reject)
+    client.on('close', () => {
+      clearTimeout(timeout)
+      if (!matched) reject(Error('Socket closed before expected output: ' + path))
+    })
+    client.on('open', () => { if (send) client.send(Buffer.from(send)) })
+    client.on('message', data => {
+      content = (content + data.toString()).slice(-5000)
+      if (content.includes(prefix)) {
+        matched = true
+        clearTimeout(timeout)
+        client.close()
+        resolve(content)
+      }
+    })
+  })
+}
+
+await until(() => fetch(origin + '/health').then(response => response.ok).catch(() => false), 'API')
+await call('/api/agents', undefined, { status: 401 })
+await call('/api/login', { password }, { status: 403, requestOrigin: 'https://untrusted.example' })
+await call('/api/login', { password })
+const agent = await call('/api/agents', { name: 'Smoke ' + Date.now() }, { status: 201 })
+const base = '/api/agents/' + agent.id
+await call(base + '/computer', { action: 'start' })
+await until(async () => (await call(base + '/computer')).status === 'running', 'computer readiness', 75000)
+console.log('Computer booted')
+const sockets = '/ws/agents/' + agent.id
+await websocket(sockets + '/watch', 'RFB 003.')
+const owner = await call(base + '/takeover', {})
+await assert.rejects(websocket(sockets + '/watch', 'RFB 003.'), /403/)
+await websocket(sockets + '/control?lease=' + owner.key, 'RFB 003.')
+await websocket(sockets + '/terminal?lease=' + owner.key, 'terminal-ok', "printf 'terminal-%s\n' ok\r")
+await call(base + '/release', { key: owner.key }, { status: 204 })
+const run = await call(base + '/runs', { prompt: 'Read openborg.test and save a report.' }, { status: 201 })
+const result = await until(async () => {
+  const current = (await call(base + '/runs')).find(entry => entry.id === run.id)
+  return current && !['running','queued'].includes(current.status) && current
+}, 'run completion', 120000)
+assert.equal(result.status, 'completed', JSON.stringify(result))
+assert.match(result.output, /OpenBorg Fixture saved/)
+assert.deepEqual(result.activity, ['web', 'shell', 'screenshot'])
+await call(base + '/computer', { action: 'restart' })
+await until(async () => (await call(base + '/computer')).status === 'running', 'computer restart')
+const nextOwner = await call(base + '/takeover', {})
+await websocket(sockets + '/terminal?lease=' + nextOwner.key, 'OpenBorg Fixture', 'cat /workspace/report.txt\r')
+await call(base + '/release', { key: nextOwner.key }, { status: 204 })
+await call(base + '/computer', { action: 'stop' })
+console.log('Passed authenticated VNC, private takeover, terminal, run, and workspace restart checks')
