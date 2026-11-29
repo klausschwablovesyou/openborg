@@ -69,7 +69,8 @@ esac
     const deploy = (provider: string, state: string, ip = '') => {
       writeFileSync(log, '')
       return spawnSync('bash', ['bin/openborg', 'deploy', provider, 'agents.example.com'], {
-        env: { ...env, PATH: directory + ':' + env.PATH, FIXTURE_LOG: log, FIXTURE_STATE: state, FIXTURE_IP: ip,
+        env: { ...env, PATH: directory + ':' + (process.env.PATH ?? '/usr/bin:/bin'),
+          FIXTURE_LOG: log, FIXTURE_STATE: state, FIXTURE_IP: ip,
           DO_SSH_KEY: 'test', AWS_REGION: 'test', AWS_SUBNET_ID: 'test', AWS_SECURITY_GROUP_ID: 'test', AWS_KEY_NAME: 'test' },
         encoding: 'utf8',
       })
