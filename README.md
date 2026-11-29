@@ -22,7 +22,7 @@ Grok Bot’s current documentation describes one cloud computer per user, with b
 
 ## Give your AI a computer
 
-Ask your agent to research a site and save a report. Follow along in the live desktop, take the keyboard for a sign-in, and hand it back when you’re ready. Close your browser and return later to the same conversation, browser profile, and files.
+Ask your agent to research a site and save a report. Follow along in the live desktop, take the keyboard for a sign-in, and hand it back when you’re ready. Close your browser and return later to the same conversation, browser profile, and files. Use **Emergency stop** to halt an agent and its automations until you explicitly resume it.
 
 - **Pick up where you left off.** Conversation history, browser sessions, and workspace files survive restarts.
 - **Hands-on whenever you need it.** Switch between watch-only and private keyboard and mouse takeover. Open an interactive shell from the same workspace. On phones, expand the remote desktop and use the touch keyboard.
@@ -95,7 +95,7 @@ Allowlist a trusted HTTPS MCP server, inspect its tool contract in **Vault**, an
 
 Open **Automations**, choose an agent and browser profile, and enter a task. Use a one-time date, a recurring cron schedule, a webhook, or **Run now**. Scheduled work can start a stopped computer and runs without an open browser tab. Pause schedules, cancel runs, and see recent outcomes in execution history. OpenBorg retries transient desktop startup failures before it contacts the model.
 
-Add a **Slack bot** credential in Vault, allow automation notifications, and grant it to the agent. A configured automation can post run status to an allowed channel. The same credential supports agent reads of selected channels when the bot has history access. [Slack bot scopes](https://docs.slack.dev/reference/methods/conversations.history/)
+Add a **Slack bot** credential in Vault, allow automation notifications, and grant it to the agent. A configured automation can post run status to an allowed channel. The same credential supports reads of allowed channels when the bot has history access. Enable **Allow agent messages with approval** to review a draft and its destination in the conversation before sending. [Slack setup](docs/DEPLOYMENT.md#slack)
 
 A webhook uses its own Bearer token and an `Idempotency-Key` for each delivery. A repeated key returns the original run. The configured task and profile stay the same across webhook deliveries.
 

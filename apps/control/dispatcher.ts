@@ -11,6 +11,7 @@ import { providerNames, providerSettings, type Provider } from './providers.ts'
 import { serviceConnections, githubConnections, slackConnections, mcpConnections, useService, useGitHub, useSlack, useMCP } from './vault.ts'
 import { isServiceKind } from './service-kinds.ts'
 import { scheduleDue } from './automations.ts'
+import { proposeSlackMessage } from './slack-approval.ts'
 import { deliverNotification } from './notifications.ts'
 import { db, migrate } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
@@ -80,9 +81,12 @@ async function execute(run: Run) {
       ]), { role: 'user', content: run.prompt }],
       output: delta => { output += delta },
       beginCall: async round => {
-        await db.query('INSERT INTO model_calls (run_id, round, provider, model) VALUES ($1,$2,$3,$4)', [
-          run.id, round, run.provider, run.model,
-        ])
+        const { rowCount } = await db.query(`
+          INSERT INTO model_calls (run_id, round, provider, model)
+          SELECT id,$2,$3,$4 FROM runs WHERE id = $1 AND NOT cancel_requested
+        `, [run.id, round, run.provider, run.model])
+        if (!rowCount) abort.abort()
+        signal.throwIfAborted()
       },
       reportUsage: async (round, usage) => {
         const record = summarizeUsage(run.provider, usage)
@@ -95,8 +99,13 @@ async function execute(run: Run) {
       },
       tool: async (name, input) => {
         signal.throwIfAborted()
-        await db.query('UPDATE runs SET activity = array_append(activity, $2) WHERE id = $1', [run.id, name])
+        const { rowCount } = await db.query(
+          'UPDATE runs SET activity = array_append(activity, $2) WHERE id = $1 AND NOT cancel_requested', [run.id, name],
+        )
+        if (!rowCount) abort.abort()
+        signal.throwIfAborted()
         if (name === 'github') return useGitHub(run.agent_id, input, signal)
+        if (name === 'slack_send') return proposeSlackMessage(run.id, run.agent_id, input, signal)
         if (name === 'slack_history') return useSlack(run.agent_id, input, signal)
         if (isServiceKind(name)) return useService(name, run.agent_id, input, signal)
         if (name === 'mcp_call') return useMCP(run.agent_id, input, signal)
@@ -133,6 +142,10 @@ async function execute(run: Run) {
     clearInterval(timer)
     if (key) await runtime(base + '/lease/' + key, 'DELETE').catch(() => {})
     await db.query(`
+      UPDATE slack_approvals SET status=CASE WHEN status='sending' THEN 'uncertain' ELSE 'expired' END
+      WHERE run_id=$1 AND status IN ('pending','allowed','sending')
+    `, [run.id])
+    await db.query(`
       WITH final AS (UPDATE runs SET output = $2, status = CASE
         WHEN cancel_requested AND $3::text <> 'interrupted' THEN 'cancelled' ELSE $3 END,
         error = CASE WHEN cancel_requested THEN NULL ELSE $4 END,
@@ -141,8 +154,8 @@ async function execute(run: Run) {
       WHERE id = $1 RETURNING id, status, automation_id)
       INSERT INTO notification_outbox (run_id,credential_id,channel,state)
       SELECT f.id,a.notification_credential,a.notification_channel,'pending' FROM final f
-      JOIN automations a ON a.id=f.automation_id
-      WHERE f.status IN ('completed','failed','interrupted','cancelled')
+      JOIN automations a ON a.id=f.automation_id JOIN agents g ON g.id=a.agent_id
+      WHERE g.halt_state = 'enabled' AND f.status IN ('completed','failed','interrupted','cancelled')
         AND a.notification_credential IS NOT NULL AND a.notification_channel IS NOT NULL
       ON CONFLICT DO NOTHING
     `, [run.id, output, status, error ?? null, run.ready_attempts])
@@ -164,6 +177,10 @@ try {
     UPDATE runs SET status = 'interrupted', finished_at = now(),
       error = 'Previous execution was interrupted. Review the workspace before retrying.'
     WHERE status = 'running'
+  `)
+  await db.query(`
+    UPDATE slack_approvals SET status=CASE WHEN status='sending' THEN 'uncertain' ELSE 'expired' END
+    WHERE status IN ('pending','allowed','sending')
   `)
   await db.query("UPDATE notification_outbox SET state='uncertain',error='Dispatcher stopped before delivery was confirmed' WHERE state='sending'")
   let notification: Promise<unknown> | undefined
@@ -188,7 +205,9 @@ try {
       while (active.size < concurrency && !shutdown.signal.aborted) {
         const next = await db.query<Run>(`
           WITH next AS (
-            SELECT id FROM runs WHERE status = 'queued' AND available_at <= now() ORDER BY available_at, created_at FOR UPDATE SKIP LOCKED LIMIT 1
+            SELECT r.id FROM runs r JOIN agents g ON g.id = r.agent_id
+            WHERE r.status = 'queued' AND r.available_at <= now() AND g.halt_state = 'enabled'
+            ORDER BY r.available_at, r.created_at FOR UPDATE OF r SKIP LOCKED LIMIT 1
           ), claimed AS (
             UPDATE runs SET status = 'running', ready_attempts = ready_attempts + 1, error = NULL FROM next WHERE runs.id = next.id RETURNING runs.*
           )

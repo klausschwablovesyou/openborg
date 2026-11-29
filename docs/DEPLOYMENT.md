@@ -55,6 +55,10 @@ path "secret/data/openborg/cloudflare" {
 
 When rotating the OpenBao service token, update `.env` and recreate the API and dispatcher. Rotate referenced provider values at the secret store. OpenBorg reads their current values on the next allowed connector call.
 
+## Slack
+
+Create a Slack bot and invite it to the channels it should access. Use the corresponding history scopes for reads, and `chat:write` for automation notifications or owner-approved agent messages. Add a **Slack bot** credential in Vault, enter the allowed channel IDs, and grant it to the agents that need access. For writes, choose **Allow automation notifications**, **Allow agent messages with approval**, or both. To enable approved messaging on an existing installation, create and grant a Slack credential with that option selected. Review the exact text and channel in the conversation and choose **Allow once** or **Deny** within 90 seconds. Each run can propose one message. [Slack history](https://docs.slack.dev/reference/methods/conversations.history/) · [Slack posting](https://docs.slack.dev/reference/methods/chat.postMessage/)
+
 ## Google connectors
 
 Enable the relevant API in your Google Cloud project. Configure its OAuth consent screen, create a web OAuth client, and acquire a refresh token for the single read scope listed below. Google's OAuth Playground can exchange the authorization code with **Use your own OAuth credentials** enabled. Temporarily register `https://developers.google.com/oauthplayground` as a redirect URI on that client. Choose the permitted Google account, authorize the scope and exchange the code for tokens. External apps in Google’s Testing state can have seven-day refresh tokens. Follow Google Workspace administrator and verification requirements for your client. [Google credentials](https://developers.google.com/workspace/guides/create-credentials) · [OAuth Playground instructions](https://developers.google.com/search-ads/reporting/concepts/oauth-playground) · [Google OAuth app states](https://developers.google.com/identity/protocols/oauth2/production-readiness/overview)

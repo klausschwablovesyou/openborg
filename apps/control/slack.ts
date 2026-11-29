@@ -3,10 +3,11 @@ import { externalSecret, resolveExternalSecret } from './secret-source.ts'
 
 export const slackChannel = z.string().trim().regex(/^[CGD][A-Z0-9]{8,24}$/)
 const botToken = z.string().trim().regex(/^xoxb-[A-Za-z0-9-]{12,400}$/)
-const endpoint = 'https://slack.com/api/'
+const endpoint = process.env.SLACK_BASE_URL ?? 'https://slack.com/api/'
 export const slackConnection = z.object({
   channels: z.array(slackChannel).min(1).max(30).transform(values => [...new Set(values)]),
   notifications: z.boolean().default(false),
+  messages: z.boolean().default(false),
 }).and(z.union([
   z.object({ token: botToken, doppler: z.undefined().optional(), openbao: z.undefined().optional() }),
   externalSecret.and(z.object({ token: z.undefined().optional() })),
@@ -51,6 +52,15 @@ export async function slackHistory(connection: SlackConnection, channel: string,
 
 export async function slackNotify(connection: SlackConnection, channel: string, text: string, signal: AbortSignal, send = fetch) {
   if (!connection.notifications) throw new SlackRejected('Notifications are disabled for this credential')
+  await postSlackMessage(connection, channel, text, signal, send)
+}
+
+export async function sendApprovedSlackMessage(connection: SlackConnection, channel: string, text: string, signal: AbortSignal) {
+  if (!connection.messages) throw new SlackRejected('Agent messages are disabled for this credential')
+  await postSlackMessage(connection, channel, text, signal)
+}
+
+async function postSlackMessage(connection: SlackConnection, channel: string, text: string, signal: AbortSignal, send = fetch) {
   await slackApi(connection, channel, 'chat.postMessage', signal, {
     channel, text, mrkdwn: false, link_names: false, unfurl_links: false, unfurl_media: false,
   }, send)

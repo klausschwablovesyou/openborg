@@ -36,9 +36,13 @@ async function enqueue(client: PoolClient, item: Automation, key: string, source
     'SELECT run_id FROM automation_occurrences WHERE automation_id = $1 AND trigger_key = $2', [item.id, key],
   )
   if (prior.rows[0]) return { duplicate: true, run: prior.rows[0].run_id }
-  const { rows: [agent] } = await client.query<{ provider: string; model: string }>(
-    'SELECT provider, model FROM agents WHERE id = $1 FOR UPDATE', [item.agent_id],
+  const { rows: [agent] } = await client.query<{ provider: string; model: string; halt_state: string }>(
+    'SELECT provider, model, halt_state FROM agents WHERE id = $1 FOR UPDATE', [item.agent_id],
   )
+  if (agent.halt_state !== 'enabled') {
+    if (source !== 'schedule') throw new RuntimeError(409, 'Resume the agent before running this automation')
+    return { duplicate: false, run: null, deferred: true }
+  }
   const active = await client.query("SELECT id FROM runs WHERE agent_id = $1 AND status IN ('queued','running')", [item.agent_id])
   let reason: string | undefined
   if (active.rowCount) {
@@ -66,13 +70,15 @@ async function enqueue(client: PoolClient, item: Automation, key: string, source
 export async function scheduleDue() {
   return inTransaction(async client => {
     const result = await client.query<Automation>(`
-      SELECT * FROM automations WHERE NOT paused AND next_run_at <= now()
-      ORDER BY next_run_at FOR UPDATE SKIP LOCKED LIMIT 1
+      SELECT a.* FROM automations a JOIN agents g ON g.id = a.agent_id
+      WHERE NOT a.paused AND a.next_run_at <= now() AND g.halt_state = 'enabled'
+      ORDER BY a.next_run_at FOR UPDATE OF a SKIP LOCKED LIMIT 1
     `)
     const item = result.rows[0]
     if (!item?.next_run_at) return false
     const next = item.kind === 'cron' ? nextCron(item.cron!, item.timezone, new Date()) : null
-    await enqueue(client, item, item.next_run_at.toISOString(), 'schedule', item.next_run_at)
+    const outcome = await enqueue(client, item, item.next_run_at.toISOString(), 'schedule', item.next_run_at)
+    if ('deferred' in outcome) return false
     await client.query('UPDATE automations SET next_run_at = $2 WHERE id = $1', [item.id, next])
     return true
   })

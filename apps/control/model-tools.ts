@@ -5,7 +5,7 @@ export type ToolResult = { text?: string; image?: string }
 export type ModelTurn = {
   model: string
   instructions: string
-  slackConnections?: { id: string; name: string; channels: string[] }[]
+  slackConnections?: { id: string; name: string; channels: string[]; messages: boolean }[]
   githubConnections?: { id: string; name: string; repositories: string[] }[]
   serviceConnections?: { id: string; name: string; kind: ServiceKind; resources: string[] }[]
   mcpConnections?: { id: string; name: string; tool: string; inputSchema: Record<string, unknown> }[]
@@ -52,6 +52,12 @@ export function availableTools(turn: ModelTurn) {
   if (turn.slackConnections?.length) enabled.push({
     name: 'slack_history', description: 'Read recent messages from an authorized Slack channel.',
     input_schema: schema({ connection: { type: 'string' }, channel: { type: 'string' } }, ['connection', 'channel']),
+  })
+  if (turn.slackConnections?.some(connection => connection.messages)) enabled.push({
+    name: 'slack_send', description: 'Propose one plain-text message to an allowed Slack channel. The owner must approve the exact message before it is sent. Use only when the owner’s task calls for sending a message.',
+    input_schema: schema({
+      connection: { type: 'string' }, channel: { type: 'string' }, text: { type: 'string', maxLength: 1000 },
+    }, ['connection', 'channel', 'text']),
   })
   for (const kind of serviceKinds) {
     if (!turn.serviceConnections?.some(connection => connection.kind === kind)) continue

@@ -15,7 +15,7 @@ Full GUI input and arbitrary shell are broad authority. A graphical terminal can
 
 ## First-slice limits
 
-This slice gives the model broad desktop and per-agent shell capabilities. Use it with public data and accounts you can safely entrust to the agent. Sensitive action approvals and vault credential policy are release roadmap items. Workspace and browser volumes have no per-agent disk quota yet. Docker, Chromium and the runtime manager still share the host's kernel.
+This slice gives the model broad desktop and per-agent shell capabilities. Use it with public data and accounts you can safely entrust to the agent. The Slack message connector has an owner approval gate. Broader action approvals and enforcement for privileged GUI and shell access remain release work. Workspace and browser volumes have no per-agent disk quota yet. Docker, Chromium and the runtime manager still share the host's kernel.
 
 ## Credential custody
 
@@ -44,6 +44,6 @@ The desktop preview accepts HTTPS servers and loopback HTTP for local Docker. Th
 
 An OpenAI-compatible endpoint is a deployment setting. Use an endpoint you trust to receive prompts, tool results, and screenshots. The dispatcher uses HTTPS for configured API keys and rejects redirects from OpenRouter and custom compatible endpoints. OpenRouter routes requests to upstream providers according to your account settings. Review those settings before assigning agents that handle sensitive data. [OpenRouter provider routing](https://openrouter.ai/docs/guides/routing/provider-selection)
 
-Emergency stop disables new runs, fences the active lease, cancels the provider request, stops worker execution and closes input and terminal sessions. Record incomplete external work with its side-effect status. Preserve volumes for a deliberate restart. Test cross-agent access denial, public port exposure, monitor-only input rejection, resource exhaustion, secret disclosure through tool results, and malicious page instructions before release.
+Emergency stop disables new runs, fences the active lease, cancels the provider request, stops worker execution, and closes desktop and terminal sessions for that agent. State persists across API restarts and existing volumes are preserved. A third-party request already accepted may finish. Slack proposals expire on cancellation; a send without a confirmed result requires review. Test cross-agent access denial, public port exposure, monitor-only input rejection, resource exhaustion, secret disclosure through tool results, and malicious page instructions before release.
 
 Distribute pinned images, scan dependencies, and run backup restore drills. Verify disk quotas on the chosen filesystem rather than inferring them from container limits. Use a quota-backed volume or equivalent enforceable limit for each agent in production.

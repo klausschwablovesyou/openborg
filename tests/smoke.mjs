@@ -283,6 +283,73 @@ const notice = await until(async () => {
 assert.equal(notice.status, 'completed')
 assert.equal(notice.notification_error, 'Slack grant no longer available')
 
+const sendCredential = await call('/api/vault', {
+  name: 'Approval smoke', kind: 'slack_bot',
+  slack: { token: 'xoxb-approved-message-fixture', channels: ['C0123456789'], messages: true },
+}, { status: 201 })
+const sendGrant = '/api/vault/' + sendCredential.id + '/grants'
+const sendPrompt = 'Propose a Slack message using ' + sendCredential.id + '.'
+assert.equal((await runPrompt(base, sendPrompt)).output, 'Slack send is unavailable.')
+await call(sendGrant, { agent: agent.id, allow: true })
+const getRun = async id => (await call(base + '/runs')).find(item => item.id === id)
+const requestMessage = async () => {
+  const task = await call(base + '/runs', { prompt: sendPrompt }, { status: 201 })
+  const pending = await until(async () => {
+    const run = await getRun(task.id)
+    return run?.approval?.status === 'pending' && run.approval
+  }, 'Slack approval')
+  assert.deepEqual(pending, {
+    status: 'pending', connection: 'Approval smoke', channel: 'C0123456789', message: 'OpenBorg approved message',
+  })
+  return { id: task.id, path: base + '/runs/' + task.id + '/approval' }
+}
+const approved = await requestMessage()
+await call(secondPath + '/runs/' + approved.id + '/approval', { decision: 'allow' }, { status: 409 })
+await call(approved.path, { decision: 'allow' }, { status: 204 })
+await call(approved.path, { decision: 'allow' }, { status: 409 })
+const sent = await until(async () => {
+  const run = await getRun(approved.id)
+  return run?.status === 'completed' && run
+}, 'approved message completion')
+assert.equal(sent.approval.status, 'sent')
+assert.equal(sent.output, 'Slack confirmed delivery.')
+
+const revoked = await requestMessage()
+await call(sendGrant, { agent: agent.id, allow: false })
+await call(revoked.path, { decision: 'allow' }, { status: 204 })
+await until(async () => (await getRun(revoked.id))?.status === 'completed', 'revoked message completion')
+assert.equal((await getRun(revoked.id)).approval.status, 'failed')
+
+const longTask = await call(base + '/runs', { prompt: 'Start the emergency stop fixture.' }, { status: 201 })
+await until(async () => (await call(base + '/files')).files.includes('halt-started'), 'worker process is running')
+assert.equal((await call(base + '/halt', {})).haltState, 'halted')
+await until(async () => (await getRun(longTask.id))?.status === 'cancelled', 'emergency cancellation')
+assert.equal((await call(base + '/computer')).status, 'stopped')
+await call(base + '/computer', { action: 'start' }, { status: 409 })
+await call(base + '/takeover', {}, { status: 409 })
+await call(base + '/runs', { prompt: profilePrompt }, { status: 409 })
+await call(cronPath + '/run', {}, { status: 409 })
+const blockedHook = await fetch(hookPath, {
+  method: 'POST', headers: { authorization: 'Bearer ' + hook.webhookToken, 'idempotency-key': 'blocked-while-halted' },
+})
+assert.equal(blockedHook.status, 409)
+const deferredTime = new Date(Date.now() + 2000).toISOString()
+const deferred = await call('/api/automations', {
+  name: 'Deferred emergency-stop schedule', agent: agent.id, prompt: profilePrompt, kind: 'once', when: deferredTime,
+}, { status: 201 })
+await wait(3200)
+assert.equal((await call(base + '/computer')).haltState, 'halted')
+assert.equal((await call('/api/automations')).automations.find(item => item.id === deferred.id).next_run_at, deferredTime)
+await call('/api/automations/' + deferred.id + '/pause', { paused: true })
+assert.equal((await call(secondPath + '/computer')).status, 'running')
+assert.equal((await call(base + '/resume', {})).haltState, 'enabled')
+await call(base + '/computer', { action: 'start' })
+await until(async () => (await call(base + '/computer')).status === 'running', 'explicit resume and restart', 75000)
+const recoveredFiles = (await call(base + '/files')).files
+assert.ok(recoveredFiles.includes('report.txt'))
+assert.ok(!recoveredFiles.includes('halt-finished'))
+assert.equal((await runPrompt(base, profilePrompt)).output, profile)
+
 await call(secondPath + '/computer', { action: 'stop' })
 await call(base + '/computer', { action: 'stop' })
 console.log('Passed authenticated VNC, private takeover, terminal, tool execution, isolated browser and workspace persistence, and automation checks')

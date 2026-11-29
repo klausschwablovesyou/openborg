@@ -15,8 +15,15 @@ import type { ModelCatalog } from '../control/model-catalog.ts'
 import { providerIds, providerNames, type Provider } from '../control/providers.ts'
 
 type Agent = { id: string; name: string; provider: Provider; model: string; resolution: string }
-type Run = { id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
-type Computer = { status: 'stopped' | 'starting' | 'running'; ownerControl: boolean }
+type SlackApproval = { channel: string; connection: string; message: string; status: string }
+const approvalStatus: Record<string, string> = {
+  allowed: 'Approved', denied: 'Denied', expired: 'Expired', sending: 'Sending…', sent: 'Sent',
+  failed: 'Could not send', uncertain: 'Check Slack before retrying',
+}
+type Run = { approval: SlackApproval | null; id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
+type Computer = {
+  status: 'stopped' | 'starting' | 'running'; ownerControl: boolean; haltState: 'enabled' | 'stopping' | 'halted'
+}
 type Passkey = { id: string; label: string }
 const Desktop = lazy(() => import('./desktop.tsx'))
 const Shell = lazy(() => import('./terminal.tsx'))
@@ -244,7 +251,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   const [expanded, setExpanded] = useState(false)
   const [profiles, setProfiles] = useState(false)
   const [files, setFiles] = useState(false)
-  const [computer, setComputer] = useState<Computer>({ status: 'stopped', ownerControl: false })
+  const [computer, setComputer] = useState<Computer>({ status: 'stopped', ownerControl: false, haltState: 'enabled' })
   const [runs, setRuns] = useState<Run[]>([])
   const [prompt, setPrompt] = useState('')
   const [tab, setTab] = useState<'desktop' | 'terminal'>('desktop')
@@ -252,6 +259,8 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   const [error, setError] = useState('')
   const [pending, setPending] = useState('')
   const running = runs.find(activeRun)
+  const halted = computer.haltState !== 'enabled'
+  const waitingApproval = !halted && !running?.cancel_requested && running?.approval?.status === 'pending'
   const base = '/agents/' + agent.id
   const bottom = useRef<HTMLDivElement>(null)
   const previousCount = useRef(0)
@@ -261,7 +270,10 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     const update = async () => {
       const [state, history] = await Promise.allSettled([api<Computer>(base + '/computer'), api<Run[]>(base + '/runs')])
       if (stopped) return
-      if (state.status === 'fulfilled') setComputer(state.value)
+      if (state.status === 'fulfilled') {
+        setComputer(state.value)
+        if (state.value.haltState !== 'enabled') { setLease(undefined); setTab('desktop') }
+      }
       if (history.status === 'fulfilled') setRuns(history.value)
       timer = setTimeout(update, 950)
     }
@@ -283,9 +295,9 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     }
   }, [base, lease])
   useEffect(() => {
-    if (runs.length > previousCount.current) bottom.current?.scrollIntoView({ block: 'nearest' })
+    if (runs.length > previousCount.current || waitingApproval) bottom.current?.scrollIntoView({ block: 'nearest' })
     previousCount.current = runs.length
-  }, [runs.length])
+  }, [runs.length, waitingApproval])
 
   async function action(label: string, task: () => Promise<void>) {
     setPending(label)
@@ -297,6 +309,13 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   function lifecycle(actionName: string) {
     action(actionName, async () => {
       setComputer(await api<Computer>(base + '/computer', { action: actionName }))
+    })
+  }
+  function emergency(actionName: 'halt' | 'resume') {
+    void action(actionName, async () => {
+      await api(base + '/' + actionName, {})
+      setComputer(await api<Computer>(base + '/computer'))
+      if (actionName === 'halt') { setLease(undefined); setTab('desktop') }
     })
   }
   async function takeOver(next: 'desktop' | 'terminal') {
@@ -314,6 +333,12 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       setTab(next)
     })
   }
+  function decide(runId: string, decision: 'allow' | 'deny') {
+    void action('approval', async () => {
+      await api(base + '/runs/' + runId + '/approval', { decision })
+      setRuns(await api<Run[]>(base + '/runs'))
+    })
+  }
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!prompt.trim()) return
@@ -323,15 +348,21 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       setRuns(await api<Run[]>(base + '/runs'))
     })
   }
-  const online = computer.status === 'running'
+  const online = !halted && computer.status === 'running'
   return <div className="workspace">
     <header className="workspace-header">
       <div><div className="breadcrumb">Agents / Workspace</div><h1>{agent.name}</h1><p>{agent.model}</p></div>
       <div className="actions">
         <button disabled={!online} onClick={() => setFiles(true)}>Files</button>
         <button onClick={() => setEditingModel(true)}>Model</button>
-        <span className={'status ' + computer.status} role="status"><i />{computer.status}</span>
-        {computer.status === 'stopped' ? <button className="primary" disabled={!!pending} onClick={() => lifecycle('start')}>Start computer</button>
+        <span className={'status ' + computer.status} role="status"><i />
+          {computer.haltState === 'stopping' ? 'Stopping agent…' : halted ? 'Agent halted' : computer.status}
+        </span>
+        {computer.haltState === 'halted'
+          ? <button className="primary" disabled={!!pending || !!running} onClick={() => emergency('resume')}>Resume agent</button>
+          : computer.haltState === 'stopping'
+            ? <button disabled={!!pending} onClick={() => emergency('halt')}>Retry stop</button>
+            : computer.status === 'stopped' ? <button className="primary" disabled={!!pending} onClick={() => lifecycle('start')}>Start computer</button>
           : <><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('restart')}>Restart</button><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('stop')}>Stop</button></>}
       </div>
     </header>
@@ -341,7 +372,11 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     {error && <div className="problem" role="alert">{error}</div>}
     <div className="panes">
       <section className="panel conversation" aria-label="Conversation">
-        <div className="panel-title"><h2>Conversation</h2>{running && <span className="chip">{running.cancel_requested ? 'Cancelling…' : running.status}</span>}</div>
+        <div className="panel-title">
+          <h2>Conversation</h2>
+          {running && <span className="chip">{running.cancel_requested ? 'Cancelling…' : waitingApproval ? 'Approval needed' : running.status}</span>}
+          {!halted && <button disabled={pending === 'halt'} onClick={() => emergency('halt')}>Emergency stop</button>}
+        </div>
         <div className="history" aria-live="polite">
           {!runs.length && <div className="conversation-empty"><span className="prompt-glyph">&gt;_</span><h3>Give {agent.name} a task</h3><p>Ask your agent to research a page, use its desktop, or save a file to the workspace.</p></div>}
           {runs.map(run => <article className="run" key={run.id}>
@@ -349,6 +384,17 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
               <p>{run.output || (activeRun(run) ? 'Working…' : '')}</p>{run.error && <p className="error">{run.error}</p>}
+              {run.approval && <div className="approval" aria-label="Slack message">
+                <strong>Slack message</strong>
+                <p>{run.approval.connection} · {run.approval.channel}</p>
+                <p className="approval-message">{run.approval.message}</p>
+                {run.approval.status === 'pending' && activeRun(run) && !halted && !run.cancel_requested
+                  ? <div className="actions">
+                    <button disabled={!!pending} onClick={() => decide(run.id, 'deny')}>Deny</button>
+                    <button className="primary" disabled={!!pending} onClick={() => decide(run.id, 'allow')}>Allow once</button>
+                  </div>
+                  : <small>{approvalStatus[run.approval.status] ?? 'Approval unavailable'}</small>}
+              </div>}
             </div>
           </article>)}
           <div ref={bottom} />
@@ -378,8 +424,8 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
           </Suspense>
           : <div className="screen offline">
             <img src="/brand/port-mascot.png" alt="" />
-            <h3>{computer.ownerControl ? 'Private takeover active' : computer.status === 'starting' ? 'Starting desktop' : 'Computer is offline'}</h3>
-            <p>{computer.ownerControl ? 'Another session has keyboard and mouse control.' : computer.status === 'starting' ? 'Chromium and the desktop are getting ready.' : "Start the computer to open your agent’s Linux desktop."}</p>
+            <h3>{halted ? 'Agent halted' : computer.ownerControl ? 'Private takeover active' : computer.status === 'starting' ? 'Starting desktop' : 'Computer is offline'}</h3>
+            <p>{halted ? 'Tasks and automations are paused until you resume the agent.' : computer.ownerControl ? 'Another session has keyboard and mouse control.' : computer.status === 'starting' ? 'Chromium and the desktop are getting ready.' : "Start the computer to open your agent’s Linux desktop."}</p>
           </div>}
         <div className="computer-footer"><span>{lease ? 'Keyboard and mouse enabled' : 'Watch only'}</span><span>XFCE · {agent.resolution} · Chromium</span>
           {!expanded && <button onClick={() => setProfiles(true)}>Browser profiles</button>}

@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import type { PoolClient } from 'pg'
 import Fastify, { type FastifyReply } from 'fastify'
@@ -56,8 +57,8 @@ function resolveModel(provider: Provider, model: string) {
 async function getAgent(value: string, client?: PoolClient) {
   const id = z.uuid().parse(value)
   const { rows } = await (client ?? db).query<{
-    id: string; name: string; resolution: string; provider: Provider; model: string; browser_profile: string
-  }>('SELECT id, name, resolution, provider, model, browser_profile FROM agents WHERE id = $1' + (client ? ' FOR UPDATE' : ''), [id])
+    id: string; name: string; resolution: string; provider: Provider; model: string; browser_profile: string; halt_state: 'enabled' | 'stopping' | 'halted'
+  }>('SELECT id, name, resolution, provider, model, browser_profile, halt_state FROM agents WHERE id = $1' + (client ? ' FOR UPDATE' : ''), [id])
   if (!rows[0]) throw new RuntimeError(404, 'Agent not found')
   return rows[0]
 }
@@ -74,6 +75,31 @@ async function lockAgent<T>(id: string, action: (agent: Awaited<ReturnType<typeo
     throw error
   } finally {
     client.release()
+  }
+}
+
+function requireEnabled(agent: Awaited<ReturnType<typeof getAgent>>) {
+  if (agent.halt_state !== 'enabled') throw new RuntimeError(409, 'Resume the agent before starting work')
+}
+
+async function finishStop(agentId: string) {
+  return lockAgent(agentId, async ({ id, halt_state }, client) => {
+    if (halt_state !== 'stopping') return { haltState: halt_state }
+    await runtime('/agents/' + id + '/halt', 'POST', {})
+    await client.query("UPDATE agents SET halt_state = 'halted' WHERE id = $1", [id])
+    return { haltState: 'halted' }
+  })
+}
+
+async function recoverStops() {
+  for (;;) {
+    await sleep(5000, undefined, { ref: false })
+    try {
+      const { rows } = await db.query<{ id: string }>("SELECT id FROM agents WHERE halt_state = 'stopping'")
+      await Promise.allSettled(rows.map(({ id }) => finishStop(id)))
+    } catch {
+      console.error('Could not check pending emergency stops')
+    }
   }
 }
 
@@ -145,10 +171,12 @@ app.post<{ Params: { provider: string } }>('/api/model-catalog/:provider/refresh
   requestCatalogRefresh(catalogProvider.parse(request.params.provider)))
 app.get<{ Params: { id: string } }>('/api/agents/:id/files', async request => {
   const agent = await getAgent(request.params.id)
+  requireEnabled(agent)
   return runtime('/agents/' + agent.id + '/files')
 })
 app.get<{ Params: { id: string; name: string } }>('/api/agents/:id/files/:name', async (request, reply) => {
   const agent = await getAgent(request.params.id)
+  requireEnabled(agent)
   const name = workspaceName.parse(request.params.name)
   const result = await runtime<{ data: string }>('/agents/' + agent.id + '/files/' + encodeURIComponent(name))
   const content = Buffer.from(result.data, 'base64')
@@ -158,6 +186,7 @@ app.get<{ Params: { id: string; name: string } }>('/api/agents/:id/files/:name',
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/files', { bodyLimit: maxWorkspaceRequest }, async (request, reply) => {
   const agent = await getAgent(request.params.id)
+  requireEnabled(agent)
   const upload = workspaceUpload.parse(request.body)
   return reply.code(201).send(await runtime('/agents/' + agent.id + '/files', 'POST', upload))
 })
@@ -216,18 +245,53 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/profile', async request =>
 })
 app.get<{ Params: { id: string } }>('/api/agents/:id/computer', async request => {
   const agent = await getAgent(request.params.id)
-  return runtime('/agents/' + agent.id)
+  if (agent.halt_state !== 'enabled') {
+    return { status: agent.halt_state === 'halted' ? 'stopped' : 'starting', ownerControl: false, haltState: agent.halt_state }
+  }
+  const computer = await runtime<{ status: string; ownerControl: boolean }>('/agents/' + agent.id)
+  return { ...computer, haltState: agent.halt_state }
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/computer', async request => {
   const body = z.object({ action: z.enum(['start', 'stop', 'restart']) }).parse(request.body)
-  return lockAgent(request.params.id, agent => runtime('/agents/' + agent.id, 'POST', {
-    ...body, resolution: agent.resolution, profile: agent.browser_profile,
-  }))
+  return lockAgent(request.params.id, async agent => {
+    requireEnabled(agent)
+    const computer = await runtime('/agents/' + agent.id, 'POST', {
+      ...body, resolution: agent.resolution, profile: agent.browser_profile,
+    })
+    return { ...computer, haltState: agent.halt_state }
+  })
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/halt', async request => {
+  await lockAgent(request.params.id, async ({ id, halt_state }, client) => {
+    if (halt_state !== 'enabled') return
+    await client.query("UPDATE agents SET halt_state = 'stopping' WHERE id = $1", [id])
+    await client.query(`
+      UPDATE runs SET cancel_requested = true,
+        finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END,
+        status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END
+      WHERE agent_id = $1 AND status IN ('queued','running')
+    `, [id])
+  })
+  return finishStop(request.params.id)
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/resume', async request => {
+  return lockAgent(request.params.id, async ({ id, halt_state }, client) => {
+    if (halt_state === 'stopping') throw new RuntimeError(409, 'Wait for the computer to stop')
+    if (halt_state === 'enabled') return { haltState: halt_state }
+    const active = await client.query("SELECT id FROM runs WHERE agent_id = $1 AND status IN ('queued','running')", [id])
+    if (active.rowCount) throw new RuntimeError(409, 'Wait for the active run to finish cancelling')
+    await runtime('/agents/' + id + '/resume', 'POST', {})
+    await client.query("UPDATE agents SET halt_state = 'enabled' WHERE id = $1", [id])
+    return { haltState: 'enabled' }
+  })
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/takeover', async request => {
-  const { id } = await getAgent(request.params.id)
-  await db.query("UPDATE runs SET status = 'cancelled', finished_at = now() WHERE agent_id = $1 AND status = 'queued'", [id])
-  await db.query("UPDATE runs SET cancel_requested = true WHERE agent_id = $1 AND status = 'running'", [id])
+  const id = await lockAgent(request.params.id, async (agent, client) => {
+    requireEnabled(agent)
+    await client.query("UPDATE runs SET status = 'cancelled', finished_at = now() WHERE agent_id = $1 AND status = 'queued'", [agent.id])
+    await client.query("UPDATE runs SET cancel_requested = true WHERE agent_id = $1 AND status = 'running'", [agent.id])
+    return agent.id
+  })
   return runtime('/agents/' + id + '/lease', 'POST', { mode: 'owner' })
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/release', async (request, reply) => {
@@ -240,15 +304,20 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
   const { id } = await getAgent(request.params.id)
   const result = await db.query(`
     SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.cancel_requested,
-      COALESCE(p.name, 'Default') AS profile
-    FROM runs r LEFT JOIN browser_profiles p ON p.id::text = r.browser_profile AND p.agent_id = r.agent_id
+      COALESCE(p.name, 'Default') AS profile,
+      CASE WHEN a.run_id IS NOT NULL THEN jsonb_build_object('channel',a.channel,'message',a.message,
+        'connection',c.name,'status',a.status) END AS approval
+    FROM runs r LEFT JOIN slack_approvals a ON a.run_id=r.id LEFT JOIN vault_credentials c ON c.id=a.credential_id
+    LEFT JOIN browser_profiles p ON p.id::text = r.browser_profile AND p.agent_id = r.agent_id
     WHERE r.agent_id = $1 ORDER BY r.created_at DESC LIMIT 40
   `, [id])
   return result.rows.reverse()
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/runs', async (request, reply) => {
   const { prompt } = z.object({ prompt: z.string().trim().min(1).max(10000) }).parse(request.body)
-  const run = await lockAgent(request.params.id, async ({ id, provider, model, browser_profile }, client) => {
+  const run = await lockAgent(request.params.id, async (agent, client) => {
+    requireEnabled(agent)
+    const { id, provider, model, browser_profile } = agent
     const computer = await runtime<{ status: string; ownerControl: boolean }>('/agents/' + id)
     if (computer.status !== 'running' || computer.ownerControl) throw new RuntimeError(409, 'Start the computer and release takeover before running a task')
     try {
@@ -277,6 +346,21 @@ app.post<{ Params: { id: string; run: string } }>('/api/agents/:id/runs/:run/can
   return reply.code(204).send()
 })
 
+app.post<{ Params: { id: string; run: string } }>('/api/agents/:id/runs/:run/approval', async (request, reply) => {
+  const { decision } = z.object({ decision: z.enum(['allow', 'deny']) }).parse(request.body)
+  const run = z.uuid().parse(request.params.run)
+  return lockAgent(request.params.id, async (agent, client) => {
+    requireEnabled(agent)
+    const result = await client.query(`
+      WITH active AS (SELECT id FROM runs WHERE id=$1 AND agent_id=$2 AND status='running' AND NOT cancel_requested FOR UPDATE)
+      UPDATE slack_approvals SET status=$3 FROM active
+      WHERE run_id=active.id AND status='pending' AND expires_at > clock_timestamp()
+    `, [run, agent.id, decision === 'allow' ? 'allowed' : 'denied'])
+    if (!result.rowCount) throw new RuntimeError(409, 'This approval is no longer available')
+    return reply.code(204).send()
+  })
+})
+
 app.server.on('upgrade', async (req, socket, head) => {
   socket.on('error', () => socket.destroy())
   try {
@@ -285,7 +369,9 @@ app.server.on('upgrade', async (req, socket, head) => {
     if (!match || req.headers.origin !== publicOrigin) throw new Error('Origin rejected')
     const owner = await session(req.headers.cookie)
     if (!owner) throw new Error('Authentication required')
-    const { id } = await getAgent(match[1])
+    const agent = await getAgent(match[1])
+    requireEnabled(agent)
+    const { id } = agent
     const mode = match[2]
     const key = mode === 'watch' ? '' : z.uuid().parse(url.searchParams.get('lease'))
     const upstream = new WebSocket(runtimeWs('/agents/' + id + '/' + mode), {
@@ -340,3 +426,4 @@ app.server.on('upgrade', async (req, socket, head) => {
 await migrate()
 await app.register(staticFiles, { root: fileURLToPath(new URL('../web/dist', import.meta.url)) })
 await app.listen({ host: '0.0.0.0', port: 4080 })
+void recoverStops()

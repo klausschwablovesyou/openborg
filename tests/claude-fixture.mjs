@@ -31,10 +31,19 @@ createServer(async (request, response) => {
     return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [model] }))
   }
   const gemini = request.url.startsWith('/v1/models/gemini-3.8-flash:streamGenerateContent?')
-  if (!gemini && !['/v1/messages', '/v1/responses'].includes(request.url)) return response.writeHead(404).end()
+  if (!gemini && !['/v1/messages', '/v1/responses', '/slack/chat.postMessage'].includes(request.url)) return response.writeHead(404).end()
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
   const payload = JSON.parse(Buffer.concat(chunks).toString())
+  if (request.url === '/slack/chat.postMessage') {
+    const { channel, text, mrkdwn, link_names, unfurl_links, unfurl_media } = payload
+    if (request.headers.authorization !== 'Bearer xoxb-approved-message-fixture' ||
+        channel !== 'C0123456789' || text !== 'OpenBorg approved message' ||
+        [mrkdwn, link_names, unfurl_links, unfurl_media].some(value => value !== false)) {
+      return response.writeHead(400).end()
+    }
+    return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
+  }
   if (gemini) return geminiFixture(payload, response)
   if (request.url === '/v1/responses') {
     if (payload.model === 'openrouter/auto' && request.headers.authorization !== 'Bearer openrouter-fixture') {
@@ -48,8 +57,16 @@ createServer(async (request, response) => {
   const priorAssistantTurns = messages.slice(promptIndex + 1).filter(message => message.role === 'assistant').length
   const profileCheck = messages[promptIndex]?.content === 'Report the browser profile ID.'
   const monitoring = /^Check denied monitoring access for ([0-9a-f-]{36})\.$/.exec(messages[promptIndex]?.content)
+  const slack = /^Propose a Slack message using ([0-9a-f-]{36})\.$/.exec(messages[promptIndex]?.content)
   let block
-  if (messages[promptIndex]?.content === 'Check whether GitHub is available.') {
+  if (slack) {
+    if (!tools.some(tool => tool.name === 'slack_send')) block = { type: 'text', text: 'Slack send is unavailable.' }
+    else if (!priorAssistantTurns) block = call('toolu_slack', 'slack_send', { connection: slack[1], channel: 'C0123456789', text: 'OpenBorg approved message' })
+    else block = { type: 'text', text: last[0].content[0].text }
+  } else if (messages[promptIndex]?.content === 'Start the emergency stop fixture.') {
+    block = priorAssistantTurns ? { type: 'text', text: 'The command finished.' }
+      : call('toolu_halt', 'shell', { command: 'touch /workspace/halt-started && sleep 15 && touch /workspace/halt-finished' })
+  } else if (messages[promptIndex]?.content === 'Check whether GitHub is available.') {
     if (/BEGIN (?:RSA )?PRIVATE KEY/.test(JSON.stringify(payload))) return response.writeHead(422).end()
     block = { type: 'text', text: tools.some(tool => tool.name === 'github') ? 'GitHub is available.' : 'GitHub is unavailable.' }
   } else if (monitoring) {

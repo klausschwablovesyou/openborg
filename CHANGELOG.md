@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.19.0
+
+- Added **Emergency stop** and explicit resume per agent. The stop revokes desktop and terminal access, stops the computer, cancels its active run, and suspends new work until resumed.
+- Added in-conversation approval for a scoped Slack message. A run can propose one message, and the owner sees its exact text and destination before choosing to send it.
+- Added Docker and Chromium tests for halted schedules, preserved browser state, desktop lease revocation, approved messages, and credential revocation.
+
 ## 0.18.0
 
 - Added OpenRouter as a provider with a dedicated API key, a refreshable model catalog, and Auto Router as the default.

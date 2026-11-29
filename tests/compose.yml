@@ -13,6 +13,7 @@ services:
       - ./tests/gemini-fixture.mjs:/gemini-fixture.mjs:ro
   dispatcher:
     environment:
+      SLACK_BASE_URL: http://claude-fixture:8080/slack/
       ANTHROPIC_API_KEY: test-only
       ANTHROPIC_BASE_URL: http://claude-fixture:8080
       OPENAI_API_KEY: test-only

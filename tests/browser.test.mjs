@@ -137,6 +137,24 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const first = 'Browser check A ' + suffix
   const second = 'Browser check B ' + suffix
   await boot(first)
+  const ownerPost = (path, data) => page.request.post(origin + path, { data, headers: { origin } })
+  const agentsList = await (await page.request.get(origin + '/api/agents')).json()
+  const firstId = agentsList.find(agent => agent.name === first).id
+  const slackResponse = await ownerPost('/api/vault', {
+    name: 'Browser approval fixture', kind: 'slack_bot',
+    slack: { token: 'xoxb-approved-message-fixture', channels: ['C0123456789'], messages: true },
+  })
+  assert.equal(slackResponse.status(), 201)
+  const slack = await slackResponse.json()
+  assert.equal((await ownerPost('/api/vault/' + slack.id + '/grants', { agent: firstId, allow: true })).status(), 200)
+  await page.getByRole('textbox', { name: 'Message ' + first }).fill('Propose a Slack message using ' + slack.id + '.')
+  await page.getByRole('button', { name: 'Send task' }).click()
+  const approval = page.locator('.approval')
+  await approval.getByText('OpenBorg approved message', { exact: true }).waitFor()
+  await approval.getByText('Browser approval fixture · C0123456789', { exact: true }).waitFor()
+  await approval.getByRole('button', { name: 'Deny', exact: true }).click()
+  await approval.getByText('Denied', { exact: true }).waitFor()
+  await page.getByText('The owner denied this Slack message.', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Files', exact: true }).click()
   const files = page.getByRole('dialog', { name: 'Workspace files' })
   await files.getByLabel('File to upload').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Browser file fixture') })
@@ -149,8 +167,15 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByLabel('Controllable Linux desktop').locator('canvas').waitFor()
   await page.locator('.screen-message').waitFor({ state: 'hidden' })
   await page.getByText('Keyboard and mouse enabled', { exact: true }).waitFor()
-  await page.getByRole('button', { name: 'Release control' }).click()
-  await page.getByText('Watch only', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Emergency stop', exact: true }).click()
+  await page.getByRole('button', { name: 'Resume agent', exact: true }).waitFor()
+  await page.getByLabel('Controllable Linux desktop').waitFor({ state: 'hidden' })
+  await page.reload()
+  await agents.getByRole('button', { name: new RegExp(first) }).click()
+  await page.getByRole('button', { name: 'Resume agent', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Resume agent', exact: true }).click()
+  await page.getByRole('button', { name: 'Start computer', exact: true }).click()
+  await page.getByLabel('Read-only Linux desktop').locator('canvas').waitFor({ timeout: 60000 })
 
   await terminal('printf "this belongs to agent A\\n" > /workspace/isolation-check.txt && cat /workspace/isolation-check.txt', 'this belongs to agent A')
   await boot(second)

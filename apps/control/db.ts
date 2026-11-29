@@ -15,6 +15,8 @@ export async function migrate() {
         model text NOT NULL, resolution text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
       );
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'anthropic';
+      ALTER TABLE agents ADD COLUMN IF NOT EXISTS halt_state text NOT NULL DEFAULT 'enabled'
+        CHECK (halt_state IN ('enabled','stopping','halted'));
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS browser_profile text NOT NULL DEFAULT 'default';
       CREATE TABLE IF NOT EXISTS browser_profiles (
         id uuid PRIMARY KEY, agent_id uuid NOT NULL REFERENCES agents(id), name text NOT NULL,
@@ -72,6 +74,11 @@ export async function migrate() {
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, action text NOT NULL,
         credential_id uuid NOT NULL REFERENCES vault_credentials(id), agent_id uuid REFERENCES agents(id),
         detail text, created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE TABLE IF NOT EXISTS slack_approvals (
+        run_id uuid PRIMARY KEY REFERENCES runs(id), credential_id uuid NOT NULL REFERENCES vault_credentials(id),
+        channel text NOT NULL, message text NOT NULL, expires_at timestamptz NOT NULL,
+        status text NOT NULL CHECK (status IN ('pending','allowed','denied','expired','sending','sent','failed','uncertain'))
       );
       ALTER TABLE automations ADD COLUMN IF NOT EXISTS notification_credential uuid REFERENCES vault_credentials(id);
       ALTER TABLE automations ADD COLUMN IF NOT EXISTS notification_channel text;

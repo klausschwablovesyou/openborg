@@ -421,6 +421,19 @@ h3 {
   overflow: auto;
   background: #10171b;
 }
+.approval {
+  margin-top: 0.65rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+}
+.approval .approval-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval .actions {
+  margin-top: 0.65rem;
+}
 .error,
 .message p.error {
   color: #ffbbad;

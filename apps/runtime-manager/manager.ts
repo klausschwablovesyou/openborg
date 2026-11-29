@@ -25,6 +25,7 @@ const display = ['DISPLAY=:1', 'XAUTHORITY=/tmp/openborg-xauth']
 // shortcut: leases live in this manager, fence them durably before supporting multiple managers.
 const leases = new Map<string, { key: string; mode: 'run' | 'owner'; until: number; clients: Set<WebSocket>; busy: boolean }>()
 const lifecycle = new Set<string>()
+const halted = new Set<string>()
 const idSchema = z.uuid()
 const profileSchema = z.union([z.literal('default'), z.uuid()])
 const startSchema = z.object({
@@ -122,6 +123,12 @@ async function checkComputer(id: string) {
     if (missing(error)) return 'stopped'
     throw error
   }
+}
+
+async function stop(id: string) {
+  await computer(id).stop({ t: 10 }).catch(error => {
+    if (!missing(error) && (error as { statusCode?: number }).statusCode !== 304) throw error
+  })
 }
 
 async function ensureNetwork(id: string) {
@@ -250,24 +257,36 @@ app.post<{ Params: { id: string } }>('/agents/:id/files', { bodyLimit: maxWorksp
 app.post<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
   const { action, resolution, profile } = startSchema.parse(request.body)
-  if (lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'Release control or cancel the active run first' })
+  if (halted.has(id) || lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'Release control or cancel the active run first' })
   lifecycle.add(id)
   try {
-    if (action !== 'start') {
-      await computer(id).stop({ t: 10 }).catch(error => {
-        if (!missing(error) && (error as { statusCode?: number }).statusCode !== 304) throw error
-      })
-    }
+    if (action !== 'start') await stop(id)
     if (action !== 'stop') await start(id, resolution, profile)
     return { status: await checkComputer(id), ownerControl: false }
   } finally {
     lifecycle.delete(id)
   }
 })
+app.post<{ Params: { id: string } }>('/agents/:id/halt', async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  halted.add(id)
+  for (const client of leases.get(id)?.clients ?? []) client.terminate()
+  for (const client of watchers.get(id) ?? []) client.terminate()
+  leases.delete(id)
+  const deadline = Date.now() + 15000
+  while (lifecycle.has(id) && Date.now() < deadline) await delay(100)
+  if (lifecycle.has(id)) return reply.code(503).send({ error: 'Waiting for an earlier computer operation to stop' })
+  await stop(id)
+  return reply.code(204).send()
+})
+app.post<{ Params: { id: string } }>('/agents/:id/resume', async (request, reply) => {
+  halted.delete(idSchema.parse(request.params.id))
+  return reply.code(204).send()
+})
 app.post<{ Params: { id: string } }>('/agents/:id/prepare', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
   const { resolution, profile } = startSchema.omit({ action: true }).parse(request.body)
-  if (lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'The computer is already in use' })
+  if (halted.has(id) || lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'The computer is already in use' })
   lifecycle.add(id)
   try {
     await start(id, resolution, profile)
@@ -275,7 +294,7 @@ app.post<{ Params: { id: string } }>('/agents/:id/prepare', async (request, repl
       return reply.code(409).send({ error: 'The computer is using another browser profile' })
     }
     const deadline = Date.now() + 22000
-    while (Date.now() < deadline) {
+    while (!halted.has(id) && Date.now() < deadline) {
       if (await checkComputer(id) === 'running') return { status: 'running' }
       await delay(350)
     }
@@ -288,22 +307,22 @@ app.post<{ Params: { id: string } }>('/agents/:id/lease', async (request, reply)
   const id = idSchema.parse(request.params.id)
   const { mode, profile } = z.object({ mode: z.enum(['run', 'owner']), profile: profileSchema.optional() }).parse(request.body)
   if (!authorized(mode, request.headers.authorization)) return reply.code(403).send({ error: 'Invalid lease role' })
-  if (lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'The computer is already in use' })
+  if (halted.has(id) || lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'The computer is already in use' })
   const lease = { mode, key: randomUUID(), until: Date.now() + (mode === 'owner' ? 10 : 6) * 60_000, clients: new Set<WebSocket>(), busy: false }
   leases.set(id, lease)
+  let acquired = false
   try {
-    if (await checkComputer(id) === 'running') {
-      if (mode === 'run' && profile && computerProfile((await computer(id).inspect()).Config.Env) !== profile) {
-        leases.delete(id)
-        return reply.code(409).send({ error: 'Start the browser profile selected for this run' })
-      }
-      return { key: lease.key, until: lease.until }
+    if (await checkComputer(id) !== 'running') {
+      return reply.code(409).send({ error: 'Start the computer and wait for its desktop' })
     }
-    leases.delete(id)
-    return reply.code(409).send({ error: 'Start the computer and wait for its desktop' })
-  } catch (error) {
-    leases.delete(id)
-    throw error
+    if (mode === 'run' && profile && computerProfile((await computer(id).inspect()).Config.Env) !== profile) {
+      return reply.code(409).send({ error: 'Start the browser profile selected for this run' })
+    }
+    if (leases.get(id) !== lease || halted.has(id)) return reply.code(409).send({ error: 'The lease was revoked' })
+    acquired = true
+    return { key: lease.key, until: lease.until }
+  } finally {
+    if (!acquired && leases.get(id) === lease) leases.delete(id)
   }
 })
 app.delete<{ Params: { id: string; key: string } }>('/agents/:id/lease/:key', async (request, reply) => {
@@ -316,7 +335,7 @@ app.delete<{ Params: { id: string; key: string } }>('/agents/:id/lease/:key', as
   if (lease.mode === 'owner') {
     await capture(id, ['pkill', '-KILL', '-u', shell], shell).catch(() => {})
   }
-  leases.delete(id)
+  if (leases.get(id) === lease) leases.delete(id)
   return reply.code(204).send()
 })
 
@@ -376,7 +395,7 @@ app.server.on('upgrade', (req, socket, head) => {
   }
   const [, id, mode] = match
   const lease = state(id)
-  if ((mode === 'watch' && lease?.mode === 'owner') || (mode !== 'watch' &&
+  if (halted.has(id) || (mode === 'watch' && lease?.mode === 'owner') || (mode !== 'watch' &&
       (lease?.mode !== 'owner' || lease.key !== req.headers['x-openborg-lease']))) {
     socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
     return

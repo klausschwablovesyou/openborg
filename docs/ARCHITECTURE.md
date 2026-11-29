@@ -80,6 +80,8 @@ Each timer occurrence locks its schedule row, records a unique occurrence key, a
 
 Automations bind to a browser profile. The dispatcher can prepare a stopped agent in the selected profile through its runtime role. If the user selects another profile, the automation stops with a visible configuration error. Busy or slow desktop preparation is retried with durable backoff before any model call starts. A model run that might have produced a side effect is recorded as interrupted on recovery. Pausing prevents new occurrences and cancellation uses the same dispatcher boundary as a manual run. Slack status notifications use a durable outbox. The dispatcher rechecks the grant at delivery, retries confirmed rate limits, and records unconfirmed sends as uncertain to avoid duplicates.
 
+Emergency stop records the agent's halted state in PostgreSQL before contacting the runtime manager. The dispatcher and scheduler reject new work while the agent is halted. The manager fences leases, closes streams, and stops the container without removing its volumes. The API retries incomplete stops after a restart. Explicit resume releases the hold; due schedules use their existing missed-run policy.
+
 ## Deployment
 
 | Target | Shape |
@@ -121,7 +123,7 @@ First-class integrations use provider APIs through typed, provider-specific oper
 | Google Sheets | Read selected small ranges. Separately granted writes are planned. [Sheets OAuth scopes](https://developers.google.com/workspace/sheets/api/scopes) |
 | Google Drive | List the immediate children of selected folders. Scoped file reads are planned. [Drive OAuth scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) |
 | Google Calendar | Read upcoming events on selected calendars. Availability and explicitly approved event creation are planned. [Calendar OAuth scopes](https://developers.google.com/workspace/calendar/api/auth) |
-| Slack | The bot connector reads recent messages from granted channels. Automations can send plain status messages through a separately enabled and scoped outbox. General agent-authored writes remain planned. [Slack OAuth](https://docs.slack.dev/authentication/installing-with-oauth/) · [Posting API](https://docs.slack.dev/reference/methods/chat.postMessage/) |
+| Slack | The bot connector reads recent messages from granted channels. Automations can send plain status messages through a separately enabled and scoped outbox. An independently enabled agent tool can propose one plain-text message per run. A durable approval record binds the granted connection, channel, and exact text to the run. The dispatcher rechecks the grant and claims the send once. If Slack does not confirm delivery, the conversation asks the owner to check before retrying. [Slack OAuth](https://docs.slack.dev/authentication/installing-with-oauth/) · [Posting API](https://docs.slack.dev/reference/methods/chat.postMessage/) |
 
 Use per-integration OAuth scopes and resource restrictions. Validate Google OAuth client setup, consent, and applicable verification or restricted-scope requirements for self-hosting operators before declaring support. Put external sends, sharing, and writes behind explicit policy. Connector output is untrusted content.
 

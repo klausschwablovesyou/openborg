@@ -9,8 +9,9 @@ export async function deliverNotification(signal: AbortSignal) {
     status: string; automation: string; agent: string
   }>(`
     WITH next AS (
-      SELECT run_id FROM notification_outbox
-      WHERE state = 'pending' AND available_at <= now() ORDER BY available_at FOR UPDATE SKIP LOCKED LIMIT 1
+      SELECT n.run_id FROM notification_outbox n JOIN runs r ON r.id = n.run_id JOIN agents g ON g.id = r.agent_id
+      WHERE n.state = 'pending' AND n.available_at <= now() AND g.halt_state = 'enabled'
+      ORDER BY n.available_at FOR UPDATE OF n SKIP LOCKED LIMIT 1
     ), claimed AS (
       UPDATE notification_outbox n SET state = 'sending', attempts = n.attempts + 1
       FROM next WHERE n.run_id = next.run_id RETURNING n.*

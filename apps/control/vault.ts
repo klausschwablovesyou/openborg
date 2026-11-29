@@ -114,7 +114,7 @@ export function vault(app: FastifyInstance) {
       await client.query('INSERT INTO vault_credentials (id, name, kind, sealed, metadata) VALUES ($1,$2,$3,$4,$5)', [
         id, name, kind, seal(encryption, id, kind, brokered ? JSON.stringify(brokered) : value!),
         github ? { repositories: github.repositories, source: secretSource(github) }
-          : slackBot ? { channels: slackBot.channels, source: secretSource(slackBot), notifications: slackBot.notifications }
+          : slackBot ? { channels: slackBot.channels, source: secretSource(slackBot), notifications: slackBot.notifications, messages: slackBot.messages }
           : cloudToken ? { resources: cloudToken.resources, source: secretSource(cloudToken) }
           : googleOAuth ? { resources: googleOAuth.resources, source: 'vault', allowModelProcessing: true }
           : approved ? { tool: approved.name, inputSchema: approved.inputSchema, source: 'vault' } : {},
@@ -267,8 +267,8 @@ export async function useGitHub(agent: string, input: unknown, signal: AbortSign
 
 export async function slackConnections(agent: string) {
   if (!key) return []
-  const { rows } = await db.query<{ id: string; name: string; channels: string[] }>(`
-    SELECT c.id, c.name, c.metadata -> 'channels' AS channels
+  const { rows } = await db.query<{ id: string; name: string; channels: string[]; messages: boolean }>(`
+    SELECT c.id, c.name, c.metadata -> 'channels' AS channels, COALESCE(c.metadata -> 'messages', 'false'::jsonb) AS messages
     FROM vault_credentials c JOIN vault_grants g ON g.credential_id = c.id
     WHERE c.kind = 'slack_bot' AND c.revoked_at IS NULL AND g.agent_id = $1
   `, [agent])
@@ -286,7 +286,7 @@ export async function enabledSlackNotifications(agent: string) {
   return rows
 }
 
-export async function grantedSlack(id: string, agent: string, channel: string, operation: string): Promise<SlackConnection | undefined> {
+export async function grantedSlack(id: string, agent: string, channel: string, operation: 'history' | 'notification' | 'message'): Promise<SlackConnection | undefined> {
   if (!key) return
   const { rows: [record] } = await db.query<{ sealed: Buffer; allowed: boolean }>(`
     SELECT c.sealed, (g.agent_id IS NOT NULL AND c.revoked_at IS NULL) AS allowed
@@ -296,12 +296,12 @@ export async function grantedSlack(id: string, agent: string, channel: string, o
   if (!record) return
   if (record.allowed) {
     const connection = slackConnection.parse(JSON.parse(unseal(key, id, 'slack_bot', record.sealed)))
-    if (connection.channels.includes(channel) && (operation !== 'notification' || connection.notifications)) return connection
+    if (connection.channels.includes(channel) && (operation !== 'notification' || connection.notifications) && (operation !== 'message' || connection.messages)) return connection
   }
   await audit(db, 'denied', id, agent, operation + ' ' + channel)
 }
 
-export async function auditSlack(action: string, id: string, agent: string, channel: string, operation: 'history' | 'notification') {
+export async function auditSlack(action: string, id: string, agent: string, channel: string, operation: 'history' | 'notification' | 'message') {
   await audit(db, action, id, agent, operation + ' ' + channel)
 }
 

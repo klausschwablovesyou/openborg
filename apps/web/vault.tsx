@@ -84,7 +84,7 @@ export function Vault({ agents, close, request }: {
       },
     } : kind === 'slack_bot' ? {
       slack: {
-        channels: get('channels').split(/[\s,]+/).filter(Boolean), notifications: form.has('notifications'),
+        channels: get('channels').split(/[\s,]+/).filter(Boolean), notifications: form.has('notifications'), messages: form.has('messages'),
         ...(reference ?? { token: get('botToken') }),
       },
     } : cloud ? {
@@ -134,6 +134,7 @@ export function Vault({ agents, close, request }: {
           {kind === 'slack_bot' && <>
             <label>Channel IDs<textarea name="channels" placeholder="C0123456789" rows={2} required /></label>
             <label className="checkbox-label"><input type="checkbox" name="notifications" />Allow automation notifications</label>
+            <label className="checkbox-label"><input type="checkbox" name="messages" />Allow agent messages with approval</label>
           </>}
           {cloud && <label>{cloud.resource}<textarea name="resources" placeholder={cloud.example} rows={2} required /></label>}
           {google && <>
