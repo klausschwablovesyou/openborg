@@ -11,8 +11,8 @@ import './style.css'
 import { Billing } from './billing.tsx'
 import { Vault } from './vault.tsx'
 import { Automations } from './automations.tsx'
+import { providerIds, providerNames, type Provider } from '../control/providers.ts'
 
-type Provider = 'anthropic' | 'openai'
 type Agent = { id: string; name: string; provider: Provider; model: string; resolution: string }
 type Run = { id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
 type Computer = { status: 'stopped' | 'starting' | 'running'; ownerControl: boolean }
@@ -182,7 +182,7 @@ function ModelFields({ agent }: { agent?: Agent }) {
     <label>Provider<select name="provider" aria-label="Provider" value={provider} onChange={event => {
       setProvider(event.target.value as Provider)
       setModel('')
-    }}><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option></select></label>
+    }}>{providerIds.map(id => <option key={id} value={id}>{providerNames[id]}</option>)}</select></label>
     <label>Model ID<input name="model" value={model} onChange={event => setModel(event.target.value)} placeholder="Server default" maxLength={100} /></label>
   </>
 }

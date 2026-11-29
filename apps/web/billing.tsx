@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 
+import { providerIds, providerNames } from '../control/providers.ts'
+
 type Usage = {
   calls: number
   inputTokens: number
@@ -51,7 +53,7 @@ export function Billing({ close }: { close: () => void }) {
       <div className="key-row"><div><p className="breadcrumb">Profile</p><h2 id="billing-title">Billing</h2></div><button onClick={close}>Close</button></div>
       <form className="billing-filters" onSubmit={apply} aria-label="Billing filters">
         <label>Period<select name="days" defaultValue="30"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="all">All time</option></select></label>
-        <label>Provider<select name="provider"><option value="">All providers</option><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option></select></label>
+        <label>Provider<select name="provider"><option value="">All providers</option>{providerIds.map(id => <option key={id} value={id}>{providerNames[id]}</option>)}</select></label>
         <label>Model<input name="model" placeholder="All models" maxLength={100} /></label>
         <button type="submit">Apply</button>
       </form>

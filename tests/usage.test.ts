@@ -24,3 +24,12 @@ test('normalizes Claude cache writes and keeps unknown costs separate from zero'
   assert.equal(summarizeUsage('anthropic', { ...cache, cacheWrite5m: 0 }).estimatedMicros, null)
   assert.equal(summarizeUsage('openai', { ...usage, model: 'unknown' }).estimatedMicros, null)
 })
+
+test('uses reported xAI cost at USD micro precision and keeps missing costs separate', () => {
+  const grok = { ...usage, model: 'grok-4.7' }
+  assert.equal(summarizeUsage('xai', grok).estimatedMicros, null)
+  assert.equal(summarizeUsage('xai', { ...grok, billedUsdTicks: 0 }).estimatedMicros, 0)
+  const reported = summarizeUsage('xai', { ...grok, billedUsdTicks: 37756000 })
+  assert.equal(reported.estimatedMicros, 3776)
+  assert.deepEqual(reported.rate, { billedUsdTicks: 37756000 })
+})

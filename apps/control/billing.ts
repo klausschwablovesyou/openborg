@@ -1,12 +1,13 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { db } from './db.ts'
+import { providerIds } from './providers.ts'
 
 export function billing(app: FastifyInstance) {
   app.get('/api/billing', async request => {
     const filters = z.object({
       days: z.enum(['7', '30', '90', 'all']).default('30'),
-      provider: z.enum(['anthropic', 'openai']).optional(),
+      provider: z.enum(providerIds).optional(),
       model: z.string().trim().max(100).optional(),
     }).parse(request.query)
     const params = [filters.days === 'all' ? null : Number(filters.days), filters.provider ?? null, filters.model || null]

@@ -1,4 +1,4 @@
-export type Provider = 'anthropic' | 'openai'
+import type { Provider } from './providers.ts'
 
 export type ProviderUsage = {
   model: string
@@ -9,6 +9,7 @@ export type ProviderUsage = {
   cacheWrite1h: number
   cacheWriteUnclassified: number
   reasoning: number
+  billedUsdTicks?: number
 }
 
 // Standard USD per million tokens, checked 2026-11-29. The latest provider invoice is authoritative.
@@ -24,6 +25,7 @@ const standardRates: Record<Provider, Record<string, readonly [number, number, n
     'gpt-6.2-astra': [8, 40, 0.40],
     'gpt-5.3-codex': [1.75, 14, 0.175],
   },
+  xai: {},
 }
 
 export function summarizeUsage(provider: Provider, usage: ProviderUsage) {
@@ -31,13 +33,16 @@ export function summarizeUsage(provider: Provider, usage: ProviderUsage) {
   const model = usage.model.replace(/-\d{4}-\d{2}-\d{2}$/, '')
   const rates = standardRates[provider][model]
   const completePricing = rates && cacheWrite === usage.cacheWrite5m + usage.cacheWrite1h
-  const estimatedMicros = completePricing
+  const billed = provider === 'xai' && usage.billedUsdTicks !== undefined &&
+    Number.isSafeInteger(usage.billedUsdTicks) && usage.billedUsdTicks >= 0 ? usage.billedUsdTicks : undefined
+  const estimatedMicros = billed !== undefined ? Math.round(billed / 10_000) : completePricing
     ? Math.round(usage.input * rates[0] + usage.output * rates[1] + usage.cacheRead * rates[2]
         + usage.cacheWrite5m * (rates[3] ?? 0) + usage.cacheWrite1h * (rates[4] ?? 0))
     : null
   return {
     inputTokens: usage.input + usage.cacheRead + cacheWrite, outputTokens: usage.output,
     cacheRead: usage.cacheRead, cacheWrite, reasoningTokens: usage.reasoning, estimatedMicros,
-    rate: completePricing ? { model, standardUsdPerMillion: rates, asOf: '2026-11-29' } : null,
+    rate: billed !== undefined ? { billedUsdTicks: billed }
+      : completePricing ? { model, standardUsdPerMillion: rates, asOf: '2026-11-29' } : null,
   }
 }

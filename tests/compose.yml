@@ -16,6 +16,8 @@ services:
       ANTHROPIC_BASE_URL: http://claude-fixture:8080
       OPENAI_API_KEY: test-only
       OPENAI_BASE_URL: http://claude-fixture:8080/v1
+      XAI_API_KEY: test-only
+      XAI_BASE_URL: http://claude-fixture:8080/v1
     depends_on:
       claude-fixture:
         condition: service_started

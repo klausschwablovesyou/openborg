@@ -4,6 +4,12 @@ export function openaiFixture({ input, model, store, tools }, response) {
     return
   }
   const results = input.filter(item => item.type === 'function_call_output')
+  const grok = model === 'grok-4.7'
+  const label = grok ? 'Grok' : 'OpenAI'
+  if (grok && results.length && input.filter(item => item.type === 'reasoning' && item.encrypted_content === 'test-only').length !== results.length) {
+    response.writeHead(422).end()
+    return
+  }
   const call = (id, name, args) => ({
     type: 'function_call', id: 'fc_' + id, call_id: 'call_' + id, name, arguments: JSON.stringify(args), status: 'completed',
   })
@@ -11,20 +17,20 @@ export function openaiFixture({ input, model, store, tools }, response) {
   if (results.length === 0) {
     item = call('screen', 'screenshot', {})
   } else if (results.length === 1) {
-    const image = results[0].output?.[0]
+    const image = grok ? input.at(-1)?.content?.[0] : results[0].output?.[0]
     if (results[0].call_id !== 'call_screen' || image?.type !== 'input_image' || !image.image_url?.startsWith('data:image/jpeg;base64,')) {
       response.writeHead(422).end()
       return
     }
-    item = call('shell', 'shell', { command: "printf 'OpenAI tools connected\n'" })
+    item = call('shell', 'shell', { command: "printf '" + label + " tools connected\n'" })
   } else {
-    if (results.at(-1).call_id !== 'call_shell' || !results.at(-1).output.includes('OpenAI tools connected')) {
+    if (results.at(-1).call_id !== 'call_shell' || !results.at(-1).output.includes(label + ' tools connected')) {
       response.writeHead(422).end()
       return
     }
     item = {
       type: 'message', id: 'msg_done', role: 'assistant', status: 'completed',
-      content: [{ type: 'output_text', text: 'OpenAI tools connected.', annotations: [] }],
+      content: [{ type: 'output_text', text: label + ' tools connected.', annotations: [] }],
     }
   }
   let sequence = 0
@@ -35,10 +41,12 @@ export function openaiFixture({ input, model, store, tools }, response) {
   }
   event('response.completed', {
     response: {
-      id: 'resp_' + results.length, object: 'response', status: 'completed', model, output: [item],
+      id: 'resp_' + results.length, object: 'response', status: 'completed', model,
+      output: grok && item.type === 'function_call' ? [{ type: 'reasoning', id: 'rs_' + results.length, summary: [], encrypted_content: 'test-only' }, item] : [item],
       usage: {
-        input_tokens: 140, input_tokens_details: { cached_tokens: 40 },
-        output_tokens: 20, output_tokens_details: { reasoning_tokens: 12 }, total_tokens: 160,
+        input_tokens: 140, output_tokens: 20, total_tokens: 160,
+        ...(grok ? { cost_in_usd_ticks: 37756000 }
+          : { input_tokens_details: { cached_tokens: 40 }, output_tokens_details: { reasoning_tokens: 12 } }),
       },
     },
   })

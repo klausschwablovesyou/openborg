@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.9.0
+
+- Added Grok through the xAI Responses API, with desktop image input, tool calls, and provider-reported request costs in Profile → Billing.
+
 ## 0.8.0
 
 - Added a desktop preview for macOS, Linux, and Windows with the same Linux desktop viewing, takeover, and terminal as the browser workspace.

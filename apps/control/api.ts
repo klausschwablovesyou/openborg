@@ -10,7 +10,7 @@ import { passkeys } from './passkeys.ts'
 import { billing } from './billing.ts'
 import { vault } from './vault.ts'
 import { automations } from './automations.ts'
-import type { Provider } from './usage.ts'
+import { defaultModel, providerIds, type Provider } from './providers.ts'
 import { runtime, RuntimeError, runtimeAuthorization, runtimeWs } from './runtime.ts'
 
 const app = Fastify({ bodyLimit: 32 * 1024 })
@@ -39,12 +39,9 @@ async function session(header?: string) {
   if (rows[0]) return { hash, until: new Date(rows[0].expires_at).getTime() }
 }
 const modelSettings = {
-  provider: z.enum(['anthropic', 'openai']).default('anthropic'),
+  provider: z.enum(providerIds).default('anthropic'),
   model: z.string().trim().max(100).regex(/^[a-zA-Z0-9_.:-]*$/).default(''),
 }
-const defaultModel = (provider: Provider) => provider === 'openai'
-  ? process.env.OPENAI_MODEL || 'gpt-6.2-sol'
-  : process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
 
 async function getAgent(value: string, client?: PoolClient) {
   const id = z.uuid().parse(value)

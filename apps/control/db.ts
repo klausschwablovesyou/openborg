@@ -1,4 +1,5 @@
 import pg from 'pg'
+import { providerIds } from './providers.ts'
 
 export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 db.on('error', () => console.error('Database connection lost'))
@@ -13,8 +14,7 @@ export async function migrate() {
         id uuid PRIMARY KEY, name text NOT NULL, instructions text NOT NULL,
         model text NOT NULL, resolution text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
       );
-      ALTER TABLE agents ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'anthropic'
-        CHECK (provider IN ('anthropic', 'openai'));
+      ALTER TABLE agents ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'anthropic';
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS browser_profile text NOT NULL DEFAULT 'default';
       CREATE TABLE IF NOT EXISTS browser_profiles (
         id uuid PRIMARY KEY, agent_id uuid NOT NULL REFERENCES agents(id), name text NOT NULL,
@@ -36,7 +36,7 @@ export async function migrate() {
         cancel_requested boolean NOT NULL DEFAULT false, error text,
         created_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz
       );
-      ALTER TABLE runs ADD COLUMN IF NOT EXISTS provider text CHECK (provider IN ('anthropic', 'openai'));
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS provider text;
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS model text;
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS browser_profile text;
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS automation_id uuid REFERENCES automations(id);
@@ -52,7 +52,7 @@ export async function migrate() {
       CREATE INDEX IF NOT EXISTS runs_automation_history ON runs (automation_id, created_at DESC) WHERE automation_id IS NOT NULL;
       CREATE TABLE IF NOT EXISTS model_calls (
         run_id uuid NOT NULL REFERENCES runs(id), round int NOT NULL,
-        provider text NOT NULL CHECK (provider IN ('anthropic', 'openai')), model text NOT NULL,
+        provider text NOT NULL, model text NOT NULL,
         input_tokens bigint, output_tokens bigint, cache_read_tokens bigint, cache_write_tokens bigint,
         reasoning_tokens bigint, estimated_micros bigint, rate jsonb,
         created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (run_id, round)
@@ -92,6 +92,17 @@ export async function migrate() {
         id uuid PRIMARY KEY, guard text NOT NULL, challenge text NOT NULL, expires_at timestamptz NOT NULL
       );
     `)
+    const providers = providerIds.map(provider => `'${provider}'`).join(', ')
+    for (const table of ['agents', 'runs', 'model_calls']) {
+      const constraint = table + '_provider_check'
+      const existing = await client.query<{ definition: string }>(
+        'SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conname = $1 AND conrelid = $2::regclass',
+        [constraint, table],
+      )
+      if (providerIds.every(provider => existing.rows[0]?.definition.includes(`'${provider}'`))) continue
+      await client.query(`ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${constraint},
+        ADD CONSTRAINT ${constraint} CHECK (provider IN (${providers}))`)
+    }
     await client.query('COMMIT')
   } catch (error) {
     await client.query('ROLLBACK')

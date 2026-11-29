@@ -5,7 +5,7 @@
 <h1 align="center">OpenBorg</h1>
 
 <p align="center"><strong>Your agents. Their computers. Your infrastructure.</strong></p>
-<p align="center">An open-source, self-hosted alternative to Grokbot. Give Claude or OpenAI a real Linux computer, watch it work, and take over whenever you need to.</p>
+<p align="center">An open-source, self-hosted alternative to Grokbot. Give Claude, OpenAI, or Grok a real Linux computer, watch it work, and take over whenever you need to.</p>
 
 <p align="center">
   <a href="https://github.com/ktamas77/openborg/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ktamas77/openborg/actions/workflows/ci.yml/badge.svg" /></a>
@@ -24,7 +24,7 @@ Ask your agent to research a site and save a report. Follow along in the live de
 
 - **Pick up where you left off.** Conversation history, browser sessions, and workspace files survive restarts.
 - **Hands-on whenever you need it.** Switch between watch-only and private keyboard and mouse takeover. Open an interactive shell from the same workspace. On phones, expand the remote desktop and use the touch keyboard.
-- **Choose the model per agent.** Use Claude Opus or Sonnet through Anthropic, or eligible GPT and Codex models through OpenAI. Both can use bundled Playwright, desktop input, screenshots, and a bounded shell. [Claude models](https://platform.claude.com/docs/en/models/overview) · [OpenAI models](https://developers.openai.com/api/docs/models)
+- **Choose the model per agent.** Use Claude Opus or Sonnet, eligible GPT and Codex models, or Grok. They can use bundled Playwright, desktop input, screenshots, and a bounded shell. [Claude models](https://platform.claude.com/docs/en/models/overview) · [OpenAI models](https://developers.openai.com/api/docs/models) · [Grok models](https://docs.x.ai/developers/models)
 - **Host it yourself.** Run on your laptop or a Linux server with Docker Compose. Your agent computers, browser state, files, and conversation history stay on your host. The configured model API processes task messages and tool results.
 
 | Live desktop takeover | Remote terminal |
@@ -52,6 +52,7 @@ cd openborg
   printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
   printf 'ANTHROPIC_API_KEY=\n'
   printf 'OPENAI_API_KEY=\n'
+  printf 'XAI_API_KEY=\n'
 } > .env)
 
 docker compose up -d --build
@@ -59,10 +60,10 @@ docker compose up -d --build
 
 1. Open **http://localhost:4080** and sign in with `OPENBORG_PASSWORD` from `.env`. Use **Passkeys** after signing in to enroll passwordless access on localhost or HTTPS.
 2. Create an agent and select **Start computer**. Try **Take over** or **Terminal**. Both work before you set up a model.
-3. Add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` to `.env` and run `docker compose up -d dispatcher`. Choose a provider and optional model ID in the agent creation dialog, or click **Model** to change an existing agent.
+3. Add `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `XAI_API_KEY` to `.env` and run `docker compose up -d dispatcher`. Choose a provider and optional model ID in the agent creation dialog, or click **Model** to change an existing agent.
 4. Give the agent a task like *Open example.com, tell me the page title, and save it to /workspace/report.txt.*
 
-Open **Profile** to see **Billing**. The meter shows recorded model tokens and standard-rate USD estimates per agent and across the installation. Filter by period, provider, or model, and expand **Recent runs** for details. Calls with missing usage or prices are flagged. Provider invoices remain authoritative. [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) · [OpenAI pricing](https://developers.openai.com/api/docs/pricing)
+Open **Profile** to see **Billing**. It shows recorded tokens and USD costs per agent and across the installation, using standard-rate estimates for Anthropic and OpenAI and reported request costs for xAI where available. Filter by period, provider, or model, and expand **Recent runs** for details. Calls with missing usage or prices are flagged. [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) · [OpenAI pricing](https://developers.openai.com/api/docs/pricing) · [xAI usage costs](https://docs.x.ai/developers/cost-tracking)
 
 ## Connect GitHub
 
@@ -94,13 +95,13 @@ OpenBorg currently targets a trusted, single owner. The agent has broad access t
 
 ## Roadmap
 
-**Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude and OpenAI, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub, background automations, Doppler-backed GitHub and Slack credentials, and Slack status notifications.
+**Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude, OpenAI, and Grok, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub, background automations, Doppler-backed GitHub and Slack credentials, and Slack status notifications.
 
 **Planned** — More providers, more credential brokers and notification channels, additional first-party connectors, custom MCP servers, signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
 
 ## Tests
 
-CI runs type checks, unit tests, the Compose task smoke test, and a Chromium test for passkeys, desktop takeover, phone keyboard input, and per-agent workspace isolation. The Compose smoke test uses local Anthropic and OpenAI fixtures and a controlled website to verify tool execution, usage accounting, browser-session persistence, and profile isolation.
+CI runs type checks, unit tests, the Compose task smoke test, and a Chromium test for passkeys, desktop takeover, phone keyboard input, and per-agent workspace isolation. The Compose smoke test uses local Anthropic, OpenAI, and xAI fixtures and a controlled website to verify tool execution, usage accounting, browser-session persistence, and profile isolation.
 
 With a disposable local instance running, use `npm ci`, `npm exec -- playwright-core install chromium`, and `node --env-file=.env --test tests/browser.test.mjs` to run the browser check. It creates two demo agents.
 
