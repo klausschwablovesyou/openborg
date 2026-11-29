@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show linked GitHub pull requests and their verified open, closed, or merged status in each agent’s Activity tab.
+- Added an agent Activity tab for routines and recent runs, a daily schedule picker, and owner approval for agent-proposed routines.
 - Added optional inbound MCP access with revocable, agent-scoped keys.
 - Added manual agent renaming and owner approval for names agents propose in conversations.
 - Added Slack image and file imports, plus owner-approved workspace file sharing with safe retries after definite failures.

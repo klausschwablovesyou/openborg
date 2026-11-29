@@ -16,6 +16,59 @@ type Automation = {
 const profileId = z.union([z.literal('default'), z.uuid()])
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 
+const routineFields = {
+  name: z.string().trim().min(1).max(80),
+  prompt: z.string().trim().min(1).max(10000),
+  cron: z.string().trim().max(100).optional(),
+  when: z.iso.datetime().optional(),
+  timezone: z.string().trim().max(80).default('UTC'),
+}
+const routineProposal = z.object({ ...routineFields, kind: z.enum(['once', 'cron']) })
+const automationInput = z.object({
+  ...routineFields, kind: z.enum(['cron', 'once', 'webhook']),
+  agent: z.uuid(), profile: profileId.default('default'),
+  condition: z.enum(['always', 'previous_completed']).default('always'),
+  notification: z.object({ credential: z.uuid(), channel: slackChannel }).optional(),
+})
+
+function triggerTime(body: Pick<z.infer<typeof automationInput>, 'kind' | 'when' | 'cron' | 'timezone'>) {
+  if (body.kind === 'once') {
+    if (!body.when || Date.parse(body.when) <= Date.now()) throw new RuntimeError(400, 'Choose a future time')
+    return new Date(body.when)
+  }
+  if (body.kind === 'cron') {
+    try { return nextCron(body.cron ?? '', body.timezone, new Date()) }
+    catch { throw new RuntimeError(400, 'Enter a valid five-field cron expression and IANA time zone') }
+  }
+  return null
+}
+
+async function createAutomation(client: Pick<PoolClient, 'query'>, body: z.infer<typeof automationInput>) {
+  const when = triggerTime(body)
+  const token = body.kind === 'webhook' ? randomBytes(32).toString('hex') : undefined
+  const id = randomUUID()
+  await client.query(`
+    INSERT INTO automations (id, name, agent_id, browser_profile, prompt, kind, cron, timezone, next_run_at, condition, webhook_hash, notification_credential, notification_channel)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+  `, [id, body.name, body.agent, body.profile, body.prompt, body.kind, body.kind === 'cron' ? body.cron : null,
+    body.timezone, when, body.condition, token ? hash(token) : null, body.notification?.credential ?? null, body.notification?.channel ?? null])
+  return { id, webhookToken: token }
+}
+
+export async function proposeRoutine(run: string, input: unknown) {
+  const parsed = routineProposal.safeParse(input)
+  if (!parsed.success) return { text: 'Provide a routine name, task, and one-time or recurring schedule.' }
+  const spec = parsed.data
+  try { triggerTime(spec) }
+  catch (failure) { return { text: (failure as Error).message } }
+  const { rowCount } = await db.query(`
+    UPDATE runs r SET routine_proposal=$2::jsonb
+    FROM agents a WHERE r.id=$1 AND r.agent_id=a.id AND r.status='running' AND NOT r.cancel_requested
+      AND r.automation_id IS NULL AND a.halt_state='enabled' AND r.routine_proposal IS NULL
+  `, [run, JSON.stringify({ ...spec, status: 'pending' })])
+  return { text: rowCount ? 'Routine proposed. The owner can approve the task and schedule in OpenBorg.' : 'No new routine was proposed.' }
+}
+
 async function inTransaction<T>(work: (client: PoolClient) => Promise<T>) {
   const client = await db.connect()
   try {
@@ -91,24 +144,27 @@ export async function scheduleDue() {
 }
 
 export function automations(app: FastifyInstance) {
-  app.get('/api/automations', async () => {
+  app.get('/api/automations', async request => {
+    const { agent } = z.object({ agent: z.uuid().optional() }).parse(request.query)
     const [items, history] = await Promise.all([
       db.query(`
         SELECT a.id,a.name,a.agent_id,a.kind,a.cron,a.timezone,a.next_run_at,a.paused,g.name AS agent_name,
           COALESCE(p.name, 'Default') AS profile_name, a.condition, a.notification_channel,
-          a.agent_id, (SELECT v.id FROM run_reviews v WHERE v.automation_id=a.id ORDER BY v.created_at LIMIT 1) AS review_run
+          (SELECT v.id FROM run_reviews v WHERE v.automation_id=a.id ORDER BY v.created_at LIMIT 1) AS review_run
         FROM automations a JOIN agents g ON g.id=a.agent_id
         LEFT JOIN browser_profiles p ON p.id::text=a.browser_profile AND p.agent_id=a.agent_id
+        WHERE ($1::uuid IS NULL OR a.agent_id=$1)
         ORDER BY a.created_at DESC
-      `),
+      `, [agent ?? null]),
       db.query(`
         SELECT e.automation_id,e.scheduled_for,e.source,e.reason,e.run_id,a.name,a.agent_id,
           r.status,r.error,r.ready_attempts,v.reason AS review_reason,n.state AS notification_state,n.error AS notification_error
         FROM automation_occurrences e JOIN automations a ON a.id=e.automation_id LEFT JOIN runs r ON r.id=e.run_id
         LEFT JOIN run_reviews v ON v.id=r.id
         LEFT JOIN notification_outbox n ON n.run_id=r.id
+        WHERE ($1::uuid IS NULL OR a.agent_id=$1)
         ORDER BY e.created_at DESC LIMIT 40
-      `),
+      `, [agent ?? null]),
     ])
     return { automations: items.rows, history: history.rows }
   })
@@ -119,17 +175,7 @@ export function automations(app: FastifyInstance) {
   })
 
   app.post('/api/automations', async (request, reply) => {
-    const body = z.object({
-      name: z.string().trim().min(1).max(80),
-      agent: z.uuid(), profile: profileId.default('default'),
-      prompt: z.string().trim().min(1).max(10000),
-      kind: z.enum(['cron', 'once', 'webhook']),
-      cron: z.string().trim().max(100).optional(),
-      when: z.iso.datetime().optional(),
-      timezone: z.string().trim().max(80).default('UTC'),
-      condition: z.enum(['always', 'previous_completed']).default('always'),
-      notification: z.object({ credential: z.uuid(), channel: slackChannel }).optional(),
-    }).parse(request.body)
+    const body = automationInput.parse(request.body)
     const agent = await db.query('SELECT id FROM agents WHERE id = $1', [body.agent])
     if (!agent.rowCount) throw new RuntimeError(404, 'Agent not found')
     if (body.profile !== 'default') {
@@ -143,22 +189,29 @@ export function automations(app: FastifyInstance) {
         throw new RuntimeError(400, 'Select a granted Slack notification channel')
       }
     }
-    let when: Date | null = null
-    if (body.kind === 'once') {
-      if (!body.when || Date.parse(body.when) <= Date.now()) throw new RuntimeError(400, 'Choose a future time')
-      when = new Date(body.when)
-    } else if (body.kind === 'cron') {
-      try { when = nextCron(body.cron ?? '', body.timezone, new Date()) }
-      catch { throw new RuntimeError(400, 'Enter a valid five-field cron expression and IANA time zone') }
-    }
-    const token = body.kind === 'webhook' ? randomBytes(32).toString('hex') : undefined
-    const id = randomUUID()
-    await db.query(`
-      INSERT INTO automations (id, name, agent_id, browser_profile, prompt, kind, cron, timezone, next_run_at, condition, webhook_hash, notification_credential, notification_channel)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-    `, [id, body.name, body.agent, body.profile, body.prompt, body.kind, body.kind === 'cron' ? body.cron : null,
-      body.timezone, when, body.condition, token ? hash(token) : null, body.notification?.credential ?? null, body.notification?.channel ?? null])
-    return reply.code(201).send({ id, webhookToken: token })
+    return reply.code(201).send(await createAutomation(db, body))
+  })
+
+  app.post<{ Params: { id: string; run: string } }>('/api/agents/:id/runs/:run/routine', async request => {
+    const agent = z.uuid().parse(request.params.id)
+    const run = z.uuid().parse(request.params.run)
+    const { decision } = z.object({ decision: z.enum(['allowed', 'denied']) }).parse(request.body)
+    return inTransaction(async client => {
+      const { rows: [record] } = await client.query<{ routine_proposal: unknown; browser_profile: string }>(`
+        SELECT routine_proposal, COALESCE(browser_profile,'default') AS browser_profile FROM runs
+        WHERE id=$1 AND agent_id=$2 AND routine_proposal->>'status'='pending'
+          AND status IN ('running','completed') AND NOT cancel_requested FOR UPDATE
+      `, [run, agent])
+      if (!record) throw new RuntimeError(409, 'This routine proposal is no longer available')
+      const proposal = routineProposal.parse(record.routine_proposal)
+      const created = decision === 'allowed' ? await createAutomation(client, {
+        ...proposal, agent, profile: record.browser_profile, condition: 'always',
+      }) : undefined
+      await client.query(`
+        UPDATE runs SET routine_proposal=routine_proposal || $2::jsonb WHERE id=$1
+      `, [run, JSON.stringify({ status: decision, automation: created?.id })])
+      return { status: decision, automation: created?.id }
+    })
   })
 
   app.post<{ Params: { id: string } }>('/api/automations/:id/pause', async request => {

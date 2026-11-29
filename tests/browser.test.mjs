@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHmac } from 'node:crypto'
+import { createHmac, generateKeyPairSync } from 'node:crypto'
 import { test } from 'node:test'
 import { chromium, devices, webkit } from 'playwright-core'
 import { ownerClient } from './owner-client.mjs'
@@ -433,6 +433,9 @@ test('WebKit phone viewport can watch, take over, and use the live Linux compute
   await phone.getByRole('button', { name: 'Sign in', exact: true }).tap()
   await phone.getByRole('navigation', { name: 'Agents' }).getByRole('button', { name: new RegExp(name) }).tap()
   const computer = phone.getByRole('region', { name: 'Agent computer' })
+  await computer.getByRole('button', { name: 'Activity', exact: true }).tap()
+  await computer.getByRole('region', { name: 'Agent activity' }).getByText('No routines for this agent.').waitFor()
+  await computer.getByRole('button', { name: 'Live desktop', exact: true }).tap()
   await drivePhone(phone, computer)
 })
 
@@ -463,4 +466,114 @@ test('the owner can download agent state and global settings from the workspace'
   const dump = await settingsDownload
   assert.equal(dump.suggestedFilename(), 'openborg-settings.tar.gz')
   assert.equal(await dump.failure(), null)
+})
+
+
+test('the agent Activity tab shows only its own routines and linked pull requests', { timeout: 120000 }, async t => {
+  assert.ok(ownerPassword, 'Set OPENBORG_PASSWORD to run the browser test')
+  const { login, request } = ownerClient(origin)
+  await login()
+  const suffix = Date.now()
+  const first = await request('/api/agents', { name: 'Activity A ' + suffix }, 201)
+  const second = await request('/api/agents', { name: 'Activity B ' + suffix }, 201)
+  t.after(async () => {
+    await request('/api/agents/' + first.id + '/halt', {})
+    await request('/api/agents/' + second.id + '/halt', {})
+  })
+  const hour = (new Date().getUTCHours() + 2) % 24
+  const routine = 'Daily activity ' + suffix
+  const other = 'Other routine ' + suffix
+  const when = new Date(Date.now() + 86400000).toISOString()
+  const { id: otherId } = await request('/api/automations', {
+    agent: second.id, kind: 'once', when, name: other, prompt: 'Report the time',
+  }, 201)
+
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({ ...devices['Pixel 7'] })
+  await page.goto(origin)
+  await page.getByLabel('Owner password').fill(ownerPassword)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  const agents = page.getByRole('navigation', { name: 'Agents' })
+  await agents.getByRole('button', { name: first.name }).click()
+  const activity = page.getByRole('button', { name: 'Activity', exact: true })
+  await activity.click()
+  const panel = page.getByRole('region', { name: 'Agent activity' })
+  await panel.getByText('No routines for this agent.', { exact: true }).waitFor()
+
+  await panel.getByRole('button', { name: 'Manage routines' }).click()
+  const editor = page.getByRole('dialog', { name: 'Automations' })
+  await editor.getByRole('button', { name: 'New automation' }).click()
+  await editor.getByLabel('Name', { exact: true }).fill(routine)
+  await editor.getByLabel('Task', { exact: true }).fill('Report the time')
+  await editor.getByLabel('Trigger').selectOption('daily')
+  await editor.getByLabel('Time', { exact: true }).fill(String(hour).padStart(2, '0') + ':35')
+  await editor.getByLabel('Time zone', { exact: true }).fill('UTC')
+  await editor.getByRole('button', { name: 'Save automation' }).click()
+  await editor.getByText(routine, { exact: true }).waitFor()
+  await editor.getByRole('button', { name: 'Close', exact: true }).click()
+  const item = panel.getByRole('listitem').filter({ hasText: routine })
+  await item.getByRole('button', { name: 'Pause', exact: true }).click()
+  await item.getByText('Paused', { exact: true }).waitFor()
+  await item.getByRole('button', { name: 'Resume', exact: true }).click()
+  await item.getByText(/^Next run /).waitFor()
+
+  const own = await request('/api/automations?agent=' + first.id)
+  assert.deepEqual(own.automations.map(item => [item.agent_id, item.cron, item.paused]), [[first.id, '35 ' + hour + ' * * *', false]])
+  assert.equal((await request('/api/agents/' + first.id + '/computer')).status, 'stopped')
+  await request('/api/automations/' + otherId + '/run', {})
+  await agents.getByRole('button', { name: second.name }).click()
+  await activity.click()
+  await panel.getByText(other, { exact: true }).first().waitFor()
+  await panel.getByRole('region', { name: 'Recent runs' }).getByText(other, { exact: true }).waitFor()
+  assert.equal(await panel.getByText(routine, { exact: true }).count(), 0)
+  const otherHistory = await request('/api/automations?agent=' + second.id)
+  assert.deepEqual(otherHistory.history.map(item => item.agent_id), [second.id])
+  assert.deepEqual((await request('/api/automations?agent=' + first.id)).history, [])
+
+  await agents.getByRole('button', { name: first.name }).click()
+  await page.getByRole('button', { name: 'Start computer', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Message ' + first.name }).fill('Propose a background routine.')
+  await page.getByRole('button', { name: 'Send task', exact: true }).click({ timeout: 60000 })
+  const proposal = page.getByRole('group', { name: 'Proposed routine' })
+  await proposal.getByText('Read the workspace report.', { exact: true }).waitFor()
+  await proposal.getByText('Recurring · 30 4 * * * · UTC · Default', { exact: true }).waitFor()
+  const [run] = await request('/api/agents/' + first.id + '/runs')
+  assert.equal((await request('/api/automations?agent=' + first.id)).automations.length, 1)
+  await request('/api/agents/' + second.id + '/runs/' + run.id + '/routine', { decision: 'allowed' }, 409)
+  await proposal.getByRole('button', { name: 'Enable routine', exact: true }).click()
+  await proposal.getByText('Approved', { exact: true }).waitFor()
+  await request('/api/agents/' + first.id + '/runs/' + run.id + '/routine', { decision: 'allowed' }, 409)
+  await activity.click()
+  await panel.getByText('Proposed morning review', { exact: true }).waitFor()
+  const approved = (await request('/api/automations?agent=' + first.id)).automations
+    .filter(item => item.name === 'Proposed morning review')
+  assert.deepEqual(approved.map(item => [item.agent_id, item.cron]), [[first.id, '30 4 * * *']])
+
+  const github = await request('/api/vault', {
+    name: 'Activity GitHub ' + suffix, kind: 'github_app', connection: {
+      clientId: 'fixture', installationId: '9876', repositories: ['example/openborg-fixture'],
+      privateKey: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs8' }),
+    },
+  }, 201)
+  const credentialPath = '/api/vault/' + github.id
+  t.after(async () => { await request(credentialPath + '/revoke', {}) })
+  await request(credentialPath + '/grants', { agent: first.id, allow: true })
+  await page.getByRole('textbox', { name: 'Message ' + first.name }).fill('Track example/openborg-fixture #42 with ' + github.id + '.')
+  await page.getByRole('button', { name: 'Send task', exact: true }).click()
+  const pulls = panel.getByRole('region', { name: 'GitHub pull requests' })
+  const link = pulls.getByRole('link', { name: 'Tidy agent routines' })
+  await link.waitFor()
+  assert.equal(await link.getAttribute('href'), 'https://github.com/example/openborg-fixture/pull/42')
+  await pulls.getByText('Open', { exact: true }).waitFor()
+  const pullList = '/api/agents/' + first.id + '/pull-requests'
+  const [pull] = await request(pullList)
+  assert.equal(pull.status, 'open')
+  assert.deepEqual(await request('/api/agents/' + second.id + '/pull-requests'), [])
+  await request('/api/agents/' + second.id + '/pull-requests/' + pull.id + '/refresh', {}, 404)
+  await pulls.getByRole('button', { name: 'Refresh status' }).click()
+  await pulls.getByText('Merged', { exact: true }).waitFor()
+  assert.equal((await request(pullList))[0].status, 'merged')
+  await request(credentialPath + '/grants', { agent: first.id, allow: false })
+  await request(pullList + '/' + pull.id + '/refresh', {}, 422)
 })

@@ -9,9 +9,10 @@ import type { ToolResult } from './model-tools.ts'
 import { summarizeUsage } from './usage.ts'
 import { providerNames, providerSettings, type Provider } from './providers.ts'
 import { providerOutputFilter } from './provider-output.ts'
-import { serviceConnections, githubConnections, slackConnections, mcpConnections, useService, useGitHub, useSlack, useMCP } from './vault.ts'
+import { serviceConnections, githubConnections, slackConnections, mcpConnections, useService, useSlack, useMCP } from './vault.ts'
+import { githubRunTool } from './github-activity.ts'
 import { isServiceKind } from './service-kinds.ts'
-import { scheduleDue } from './automations.ts'
+import { proposeRoutine, scheduleDue } from './automations.ts'
 import { proposeSheetUpdate, proposeSlackMessage, recoverApprovals } from './write-approvals.ts'
 import { deliverNotification } from './notifications.ts'
 import { proposeAgentName } from './agent-name.ts'
@@ -121,8 +122,12 @@ async function execute(run: Run) {
         )
         if (!rowCount) abort.abort()
         signal.throwIfAborted()
+        if (name === 'propose_routine') return proposeRoutine(run.id, {
+          ...input, name: typeof input.name === 'string' ? filter.redact(input.name) : input.name,
+          prompt: typeof input.prompt === 'string' ? filter.redact(input.prompt) : input.prompt,
+        })
         if (name === 'propose_agent_name') return proposeAgentName(run.id, input)
-        if (name === 'github') return useGitHub(run.agent_id, input, signal)
+        if (name === 'github') return githubRunTool(run.id, run.agent_id, input, signal)
         if (name === 'google_sheets_update') return proposeSheetUpdate(run.id, run.agent_id, input, signal)
         if (name === 'slack_react' && run.slack_thread) return reactToSlackTask(run.id, input, signal)
         if (name === 'slack_send') return proposeSlackMessage(run.id, run.agent_id, input, signal)

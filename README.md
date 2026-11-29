@@ -66,6 +66,8 @@ Create a GitHub App with the read permissions you need for repository metadata, 
 
 The vault works when the server has a 32-byte hex `OPENBORG_VAULT_KEY`. If you’re upgrading an existing installation, generate one with `openssl rand -hex 32`, save it in `.env`, and recreate the API and dispatcher. Back up that key separately from the database. GitHub, Slack, and monitoring connections can keep their secrets in the built-in vault, Doppler, or a self-hosted OpenBao KV v2 vault. OpenBorg reads external values when a granted connector needs them. [External vault setup](docs/DEPLOYMENT.md#external-secret-stores) · [Vault security](docs/SECURITY.md)
 
+An agent can link a pull request from a granted repository to its work. **Activity** shows the latest linked requests and their open, closed, or merged status. Use **Refresh status** to check again. [GitHub Activity setup](docs/DEPLOYMENT.md#github-activity)
+
 ## Connect monitoring
 
 Add a **DigitalOcean**, **Cloudflare**, or **New Relic** credential in **Vault**, enter the allowed resource IDs, and grant the agents that should use it. Agents can check Droplet status and CPU counters, Cloudflare zone status, and New Relic transaction counts, error rate, and latency. [Permissions and supported reads](docs/DEPLOYMENT.md#monitoring-connectors)
@@ -89,6 +91,8 @@ Create an **MCP key** for one agent, a selection, or all agents. Give the key on
 Allowlist a trusted HTTPS MCP server, inspect its tool contract in **Vault**, and grant a selected tool to the agents that need it. OpenBorg checks the approved contract again before each call. [Custom MCP setup](docs/DEPLOYMENT.md#custom-mcp)
 
 ## Run work in the background
+
+Open **Activity** next to an agent’s live desktop to see its routines, pause or resume them, and check recent runs. Choose **Manage routines** to add a one-time or daily task for that agent. You can also ask the agent to propose a routine and approve the exact task and schedule in the conversation.
 
 Open **Automations**, choose an agent and browser profile, and enter a task. Use a one-time date, a recurring cron schedule, a webhook, or **Run now**. Scheduled work can start a stopped computer and runs without an open browser tab. Pause schedules, cancel runs, and see recent outcomes in execution history. OpenBorg retries transient desktop startup failures before it contacts the model. If a task is interrupted or a Slack send is unconfirmed, **Needs review** holds that automation until you check the result.
 

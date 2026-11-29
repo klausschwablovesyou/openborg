@@ -5,7 +5,7 @@ export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 db.on('error', () => console.error('Database connection lost'))
 
 // Advance this version when the schema DDL changes.
-const schemaVersion = 7
+const schemaVersion = 9
 
 export async function migrate() {
   const client = await db.connect()
@@ -55,6 +55,7 @@ export async function migrate() {
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT now();
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS ready_attempts int NOT NULL DEFAULT 0;
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS routine_proposal jsonb;
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS mcp_key_id uuid REFERENCES mcp_access_keys(id);
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS mcp_request_id uuid;
       CREATE UNIQUE INDEX IF NOT EXISTS runs_mcp_request ON runs (mcp_key_id,mcp_request_id) WHERE mcp_key_id IS NOT NULL;
@@ -87,6 +88,14 @@ export async function migrate() {
       CREATE TABLE IF NOT EXISTS vault_grants (
         credential_id uuid REFERENCES vault_credentials(id), agent_id uuid REFERENCES agents(id),
         PRIMARY KEY (credential_id, agent_id)
+      );
+      CREATE TABLE IF NOT EXISTS agent_pull_requests (
+        id uuid PRIMARY KEY, agent_id uuid NOT NULL REFERENCES agents(id),
+        run_id uuid NOT NULL REFERENCES runs(id), credential_id uuid NOT NULL REFERENCES vault_credentials(id),
+        repository text NOT NULL, number int NOT NULL, title text NOT NULL,
+        status text NOT NULL CHECK (status IN ('open','closed','merged')),
+        reported_at timestamptz NOT NULL DEFAULT now(), checked_at timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (agent_id,repository,number)
       );
       CREATE TABLE IF NOT EXISTS slack_workspaces (
         id uuid PRIMARY KEY, name text NOT NULL, team_id text NOT NULL UNIQUE,

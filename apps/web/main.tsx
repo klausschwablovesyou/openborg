@@ -11,7 +11,7 @@ import { SlackFileShare } from './slack-file-share.tsx'
 import { StateExport } from './state-export.tsx'
 import { SlackWorkspaces } from './slack-workspaces.tsx'
 import { Vault } from './vault.tsx'
-import { Automations } from './automations.tsx'
+import { AgentActivity, Automations } from './automations.tsx'
 import { Files } from './files.tsx'
 import { DownloadDesktop } from './desktop-downloads.tsx'
 import type { Lease } from './computer-stream.ts'
@@ -28,6 +28,7 @@ const approvalStatus: Record<string, string> = {
 }
 type Run = {
   mcp_source?: string | null
+  routine_proposal: { name: string; prompt: string; kind: 'once' | 'cron'; when?: string; cron?: string; timezone: string; status: string } | null
   rename_proposal: { name: string; original: string; status: string } | null
   slack_user?: string | null; slack_reply?: string | null
   review_reason: 'slack_message' | 'slack_notification' | 'sheet_write' | 'interrupted' | null; reviewed_at: string | null
@@ -344,9 +345,9 @@ const reviewDescription = {
   interrupted: 'Check the workspace and any external changes before repeating this task.',
 }
 
-function ApprovalCard({ label, destination, status, canDecide, disabled, onDecision, children }: {
+function ApprovalCard({ label, destination, status, canDecide, disabled, onDecision, children, allowLabel = 'Allow once' }: {
   label: string; destination: string; status: string; canDecide: boolean; disabled: boolean;
-  onDecision: (decision: 'allow' | 'deny') => void; children?: React.ReactNode
+  onDecision: (decision: 'allow' | 'deny') => void; children?: React.ReactNode; allowLabel?: string
 }) {
   return <div className="approval" role="group" aria-label={label}>
     <strong>{label}</strong>
@@ -354,7 +355,7 @@ function ApprovalCard({ label, destination, status, canDecide, disabled, onDecis
     {children}
     {canDecide ? <div className="actions">
       <button disabled={disabled} onClick={() => onDecision('deny')}>Deny</button>
-      <button className="primary" disabled={disabled} onClick={() => onDecision('allow')}>Allow once</button>
+      <button className="primary" disabled={disabled} onClick={() => onDecision('allow')}>{allowLabel}</button>
     </div> : <small>{status === 'sent' && label === 'Google Sheets update' ? 'Updated' : approvalStatus[status] ?? 'Approval unavailable'}</small>}
   </div>
 }
@@ -371,7 +372,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   const [computer, setComputer] = useState<Computer>({ status: 'stopped', ownerControl: false, haltState: 'enabled' })
   const [runs, setRuns] = useState<Run[]>([])
   const [prompt, setPrompt] = useState('')
-  const [tab, setTab] = useState<'desktop' | 'terminal'>('desktop')
+  const [tab, setTab] = useState<'desktop' | 'terminal' | 'activity'>('desktop')
   const [lease, setLease] = useState<Lease>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState('')
@@ -391,7 +392,10 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       if (stopped) return
       if (state.status === 'fulfilled') {
         setComputer(state.value)
-        if (state.value.haltState !== 'enabled') { setLease(undefined); setTab('desktop') }
+        if (state.value.haltState !== 'enabled') {
+          setLease(undefined)
+          setTab(current => current === 'terminal' ? 'desktop' : current)
+        }
       }
       if (history.status === 'fulfilled') setRuns(history.value)
       timer = setTimeout(update, 950)
@@ -527,6 +531,18 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
                   onUpdate(updated)
                   setRuns(await api<Run[]>(base + '/runs'))
                 })} />}
+              {run.routine_proposal && <ApprovalCard label="Proposed routine" destination={run.routine_proposal.name}
+                status={run.routine_proposal.status === 'pending' ? 'expired' : run.routine_proposal.status}
+                canDecide={run.routine_proposal.status === 'pending' && !run.cancel_requested &&
+                  ['running', 'completed'].includes(run.status)}
+                disabled={!!pending} allowLabel="Enable routine" onDecision={decision => void action('routine', async () => {
+                  await api(base + '/runs/' + run.id + '/routine', { decision: decision === 'allow' ? 'allowed' : 'denied' })
+                  setRuns(await api<Run[]>(base + '/runs'))
+                })}>
+                <p className="approval-message">{run.routine_proposal.prompt}</p>
+                <p>{run.routine_proposal.kind === 'once' ? 'One time · ' + run.routine_proposal.when
+                  : 'Recurring · ' + run.routine_proposal.cron + ' · ' + run.routine_proposal.timezone} · {run.profile}</p>
+              </ApprovalCard>}
               {run.slack_reply && <small>Slack reply · {run.slack_reply === 'uncertain' ? 'unconfirmed' : run.slack_reply}</small>}
               {run.approval && <ApprovalCard label="Slack message" status={run.approval.status}
                 destination={run.approval.connection + ' · ' + run.approval.channel}
@@ -559,15 +575,17 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       </section>
       <section className={'panel desktop' + (expanded ? ' desktop-expanded' : '')} aria-label="Agent computer">
         <div className="panel-title desktop-title">
-          <div className="tabs" aria-label="Computer panels">
-            <button className={tab === 'desktop' ? 'active' : ''} onClick={() => setTab('desktop')}>Live desktop</button>
-            <button className={tab === 'terminal' ? 'active' : ''} disabled={!online || !!pending || !!running || (computer.ownerControl && !lease)} onClick={() => takeOver('terminal')}>Terminal</button>
+          <div className="tabs" aria-label="Workspace panels">
+            <button className={tab === 'desktop' ? 'active' : ''} aria-pressed={tab === 'desktop'} onClick={() => setTab('desktop')}>Live desktop</button>
+            <button className={tab === 'terminal' ? 'active' : ''} aria-pressed={tab === 'terminal'} disabled={!online || !!pending || !!running || (computer.ownerControl && !lease)} onClick={() => takeOver('terminal')}>Terminal</button>
+            <button className={tab === 'activity' ? 'active' : ''} aria-pressed={tab === 'activity'} disabled={!!lease || expanded}
+              onClick={() => setTab('activity')}>Activity</button>
           </div>
-          {lease
+          {tab !== 'activity' && (lease
             ? <button onClick={() => action('release', async () => { await api(base + '/release', { key: lease.key }); setLease(undefined); setTab('desktop') })} disabled={!!pending}>Release control</button>
-            : <button onClick={() => takeOver('desktop')} disabled={!online || !!pending || computer.ownerControl}>{running ? 'Cancel and take over' : 'Take over'}</button>}
+            : <button onClick={() => takeOver('desktop')} disabled={!online || !!pending || computer.ownerControl}>{running ? 'Cancel and take over' : 'Take over'}</button>)}
         </div>
-        {online && (lease || !computer.ownerControl)
+        {tab === 'activity' ? <AgentActivity agent={agent} request={api} /> : online && (lease || !computer.ownerControl)
           ? <Suspense fallback={<div className="screen offline" role="status">Connecting…</div>}>
             {tab === 'terminal' && lease ? <Shell agent={agent} lease={lease} /> : <Desktop key={lease?.key ?? 'watch'} agent={agent} lease={lease} />}
           </Suspense>
@@ -576,10 +594,10 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             <h3>{halted ? 'Agent halted' : computer.ownerControl ? 'Private takeover active' : computer.status === 'starting' ? 'Starting desktop' : 'Computer is offline'}</h3>
             <p>{halted ? 'Tasks and automations are paused until you resume the agent.' : computer.ownerControl ? 'Another session has keyboard and mouse control.' : computer.status === 'starting' ? 'Chromium and the desktop are getting ready.' : "Start the computer to open your agent’s Linux desktop."}</p>
           </div>}
-        <div className="computer-footer"><span>{lease ? 'Keyboard and mouse enabled' : 'Watch only'}</span><span>XFCE · {agent.resolution} · Chromium</span>
+        {tab !== 'activity' && <div className="computer-footer"><span>{lease ? 'Keyboard and mouse enabled' : 'Watch only'}</span><span>XFCE · {agent.resolution} · Chromium</span>
           {!expanded && <button onClick={() => setProfiles(true)}>Browser profiles</button>}
           {(online || expanded) && <button className="mobile-only" onClick={() => setExpanded(value => !value)}>{expanded ? 'Exit expanded view' : 'Expand desktop'}</button>}
-        </div>
+        </div>}
       </section>
     </div>
   </div>

@@ -55,7 +55,7 @@ The first vertical slice is available through Docker Compose. The checklist belo
 - Provision a disposable Droplet and EC2 host. Verify HTTPS, a scheduled run across a host reboot, and promotion of a restored instance.
 - Run live Claude and OpenAI concurrently. Repeat Doppler and OpenBao tests with the pilot deployment, then complete the approved Sheets and Slack workflow on dedicated resources.
 - On a disposable Ubuntu ARM64 Docker worker with 80 ms of added round-trip delay, x11vnc takeover tuning reduced p95 from 250 ms to 216 ms across 30 tests that changed two frames. The single-frame test measured 152 ms before tuning and 150 ms after tuning. A separate local rehearsal used 25 guest Chromium navigations per configuration. With 80 ms of added round-trip delay on the desktop stream, the time from issuing the navigation over SSH to its visible frame was 516 ms p95 for one viewer and 632 ms for two. In eight samples per configuration, median agent container CPU was about 46% of one core and memory peaked at 445 MiB with one viewer and 518 MiB with two. Repeat these measurements on the pilot VPS.
-- The packaged macOS preview passed watch, takeover, and desktop and terminal reconnect against a Linux worker. The iPhone simulator passed Safari sign-in, viewing, and takeover. Verify signed installers, native passkeys, and physical iOS and Android devices.
+- The packaged macOS preview passed watch, takeover, and desktop and terminal reconnect against a Linux worker. Local Developer ID builds passed signature and workspace launch checks on Apple Silicon and Intel under Rosetta. The iPhone simulator passed Safari sign-in, viewing, and takeover. Verify notarized macOS, production-signed Windows and Linux packages, native passkeys, and physical iOS and Android devices.
 
 ## Optional MCP access for OpenBorg agents
 
@@ -75,6 +75,14 @@ Register one or more Slack workspaces in global Settings. Keep the bot token and
 ## One timeline per agent
 
 Web, mobile web, and desktop use the same agent timeline. The timeline includes Slack tasks and replies, and scoped MCP clients can read recent conversation runs. Extend Slack and MCP to resume the full shared timeline across clients. Keep the timeline durable and ordered by server events, with explicit source attribution, reconnection cursors, and idempotent Slack deliveries. Show the channel audience before connecting it and require a separate owner decision about publishing existing history. Keep connection credentials, approval details, and diagnostic logs outside the timeline. Verify that a task started from any client appears on the others and can be continued or stopped without submitting it twice.
+
+## Agent Activity
+
+The Activity tab sits alongside the live computer and terminal. It shows the selected agent’s routines, next run, pause and resume controls, and recent execution results. One-time and daily scheduling use the existing scheduler and its time zone handling.
+
+An agent can propose a routine from a conversation. The owner reviews the task, browser profile, and schedule before enabling it. Approval and routine management are available with the agent’s desktop stopped.
+
+Activity lists recent pull requests linked to the agent’s runs. GitHub verifies the open, closed, or merged status at link time and on owner refresh, through the same scoped repository grant.
 
 ## Native iOS and Android apps
 

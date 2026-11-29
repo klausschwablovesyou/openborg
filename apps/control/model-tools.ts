@@ -34,6 +34,13 @@ export const tools = [
     }),
   },
   { name: 'propose_agent_name', description: 'When asked to rename yourself, propose your new display name. OpenBorg requires its owner to approve the exact name.', input_schema: schema({ name: { type: 'string', maxLength: 80 } }, ['name']) },
+  { name: 'propose_routine',
+    description: 'When a user asks to schedule work, propose a task for this agent. For one time provide a future UTC ISO timestamp. For recurring work provide a five-field cron expression and the user’s IANA time zone. The owner approves the exact task and schedule before it is enabled.',
+    input_schema: schema({
+      name: { type: 'string', maxLength: 80 }, prompt: { type: 'string', maxLength: 10000 },
+      kind: { enum: ['once', 'cron'] }, when: { type: 'string' }, cron: { type: 'string' }, timezone: { type: 'string' },
+    }, ['name', 'prompt', 'kind']),
+  },
   { name: 'screenshot', description: 'See the full Linux desktop. Screenshot size matches the desktop. Coordinates start at top left.', input_schema: schema() },
   { name: 'click', description: 'Click a coordinate in the visible Linux desktop.', input_schema: schema({ x: { type: 'integer' }, y: { type: 'integer' } }, ['x', 'y']) },
   { name: 'type', description: 'Type text into the focused application.', input_schema: schema({ text: { type: 'string' } }, ['text']) },
@@ -49,10 +56,11 @@ export function availableTools(turn: ModelTurn) {
     input_schema: schema({ emoji: { type: 'string', maxLength: 80 } }, ['emoji']),
   })
   if (turn.githubConnections?.length) enabled.push({
-    name: 'github', description: 'Read a granted GitHub repository, its open issues, or its open pull requests through GitHub.',
+    name: 'github', description: 'Read a granted GitHub repository, its open issues, or its open pull requests. Use track_pull_request with the pull request number to link work from this run in Activity.',
     input_schema: schema({
       connection: { type: 'string' }, repository: { type: 'string' },
-      operation: { enum: ['repository', 'issues', 'pull_requests'] },
+      operation: { enum: ['repository', 'issues', 'pull_requests', 'track_pull_request'] },
+      number: { type: 'integer', description: 'Required for track_pull_request' },
     }, ['connection', 'repository', 'operation']),
   })
   if (turn.slackConnections?.length) enabled.push({

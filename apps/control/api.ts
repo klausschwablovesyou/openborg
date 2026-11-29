@@ -15,6 +15,7 @@ import { billing } from './billing.ts'
 import { approvalKind, approvalTables } from './write-approvals.ts'
 import { googleAuthorization, googleCallback } from './google-oauth.ts'
 import { vault } from './vault.ts'
+import { githubActivityRoutes } from './github-activity.ts'
 import { automations } from './automations.ts'
 import { defaultModel, providerIds, type Provider } from './providers.ts'
 import { runtime, RuntimeError, runtimeAuthorization, runtimeWs } from './runtime.ts'
@@ -163,6 +164,7 @@ billing(app)
 backupRoutes(app)
 vault(app, googleAuthorization(app, publicOrigin, hashSession))
 automations(app)
+githubActivityRoutes(app)
 slackWorkspaceRoutes(app)
 slackRoutes(app)
 app.post('/api/logout', async (request, reply) => {
@@ -348,7 +350,7 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
   const { id } = await getAgent(request.params.id)
   const result = await db.query(`
     SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.finished_at, r.cancel_requested,
-      k.name AS mcp_source,
+      r.routine_proposal, k.name AS mcp_source,
       COALESCE(p.name, 'Default') AS profile, v.reason AS review_reason, r.reviewed_at,
       CASE WHEN rn.run_id IS NOT NULL THEN jsonb_build_object('name',rn.name,'original',rn.original,'status',rn.status) END AS rename_proposal,
       e.user_id AS slack_user, CASE WHEN e.run_id IS NOT NULL THEN n.state END AS slack_reply,
