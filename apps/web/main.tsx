@@ -1,24 +1,24 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import RFB from '@novnc/novnc'
 import {
   browserSupportsWebAuthn, startAuthentication, startRegistration,
   type PublicKeyCredentialCreationOptionsJSON, type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser'
-import { Terminal } from '@xterm/xterm'
-import '@xterm/xterm/css/xterm.css'
 import './style.css'
 import { Billing } from './billing.tsx'
 import { Vault } from './vault.tsx'
 import { Automations } from './automations.tsx'
 import { Files } from './files.tsx'
+import type { Lease } from './computer-stream.ts'
 import { providerIds, providerNames, type Provider } from '../control/providers.ts'
 
 type Agent = { id: string; name: string; provider: Provider; model: string; resolution: string }
 type Run = { id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
 type Computer = { status: 'stopped' | 'starting' | 'running'; ownerControl: boolean }
-type Lease = { key: string; until: number }
 type Passkey = { id: string; label: string }
+const Desktop = lazy(() => import('./desktop.tsx'))
+const Shell = lazy(() => import('./terminal.tsx'))
+
 const activeRun = (run: Run) => run.status === 'running' || run.status === 'queued'
 
 async function api<T>(path: string, data?: unknown): Promise<T> {
@@ -29,106 +29,6 @@ async function api<T>(path: string, data?: unknown): Promise<T> {
   const body = await response.json()
   if (!response.ok) throw new Error(body.error ?? 'Request failed')
   return body as T
-}
-
-function wsUrl(agent: Agent, mode: string, lease?: Lease) {
-  const url = new URL('/ws/agents/' + agent.id + '/' + mode, location.href)
-  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  if (lease) url.searchParams.set('lease', lease.key)
-  return url.toString()
-}
-
-function Desktop({ agent, lease }: { agent: Agent; lease?: Lease }) {
-  const screen = useRef<HTMLDivElement>(null)
-  const [connection, setConnection] = useState('Connecting…')
-  const [attempt, retry] = useState(0)
-  const [remoteText, setRemoteText] = useState('')
-  const client = useRef<RFB | null>(null)
-  useEffect(() => {
-    if (!screen.current) return
-    const rfb = new RFB(screen.current, wsUrl(agent, lease ? 'control' : 'watch', lease))
-    rfb.viewOnly = !lease
-    rfb.scaleViewport = true
-    const connected = () => {
-      client.current = rfb
-      setConnection('')
-    }
-    const closed = () => {
-      client.current = null
-      setConnection('Desktop disconnected')
-    }
-    rfb.addEventListener('connect', connected)
-    rfb.addEventListener('disconnect', closed)
-    return () => {
-      client.current = null
-      rfb.removeEventListener('connect', connected)
-      rfb.removeEventListener('disconnect', closed)
-      rfb.disconnect()
-    }
-  }, [agent.id, lease, attempt])
-  function sendText(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!client.current) return
-    for (const character of remoteText) {
-      const point = character.codePointAt(0)!
-      client.current.sendKey(point <= 0xff ? point : 0x01000000 | point)
-    }
-    setRemoteText('')
-  }
-
-  return <>
-    <div className="screen">
-      <div className="rfb" ref={screen} aria-label={lease ? 'Controllable Linux desktop' : 'Read-only Linux desktop'} />
-    {connection && <div className="screen-message">
-      <span>{connection}</span>
-      {connection === 'Desktop disconnected' && <button onClick={() => { setConnection('Connecting…'); retry(n => n + 1) }}>Reconnect</button>}
-    </div>}
-    </div>
-    {lease && <div className="touch-controls mobile-only">
-      <form onSubmit={sendText}>
-        <label className="visually-hidden" htmlFor={'remote-text-' + agent.id}>Remote keyboard</label>
-        <input id={'remote-text-' + agent.id} placeholder="Type on remote desktop" aria-label="Remote keyboard"
-          autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false}
-          value={remoteText} maxLength={1024} onChange={event => setRemoteText(event.target.value)} />
-        <button disabled={!!connection || !remoteText}>Send text</button>
-      </form>
-      <div className="touch-keys" aria-label="Remote desktop keys">
-        <button disabled={!!connection} onClick={() => {
-          const remote = client.current
-          remote?.sendKey(0xffe3, 'ControlLeft', true)
-          remote?.sendKey(0x6c, 'KeyL')
-          remote?.sendKey(0xffe3, 'ControlLeft', false)
-        }}>Address bar</button>
-        <button disabled={!!connection} onClick={() => client.current?.sendKey(0xff09, 'Tab')}>Tab</button>
-        <button disabled={!!connection} onClick={() => client.current?.sendKey(0xff0d, 'Enter')}>Enter</button>
-        <button disabled={!!connection} onClick={() => client.current?.sendKey(0xff1b, 'Escape')}>Esc</button>
-        <button disabled={!!connection} onClick={() => client.current?.sendKey(0xff08, 'Backspace')}>Backspace</button>
-      </div>
-    </div>}
-  </>
-}
-
-function Shell({ agent, lease }: { agent: Agent; lease: Lease }) {
-  const container = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!container.current) return
-    const terminal = new Terminal({ cursorBlink: true, cols: 90, rows: 25, fontSize: 13, theme: { background: '#10171b' } })
-    terminal.open(container.current)
-    terminal.focus()
-    const socket = new WebSocket(wsUrl(agent, 'terminal', lease))
-    socket.binaryType = 'arraybuffer'
-    const encoder = new TextEncoder()
-    const input = terminal.onData(data => { if (socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data)) })
-    socket.onmessage = event => terminal.write(new Uint8Array(event.data))
-    socket.onclose = () => terminal.writeln('\r\nTerminal disconnected')
-    return () => {
-      socket.onclose = null
-      socket.close()
-      input.dispose()
-      terminal.dispose()
-    }
-  }, [agent.id, lease])
-  return <div className="terminal" ref={container} aria-label="Agent terminal" />
 }
 
 function Brand() {
@@ -420,7 +320,9 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             : <button onClick={() => takeOver('desktop')} disabled={!online || !!pending || computer.ownerControl}>{running ? 'Cancel and take over' : 'Take over'}</button>}
         </div>
         {online && (lease || !computer.ownerControl)
-          ? (tab === 'terminal' && lease ? <Shell agent={agent} lease={lease} /> : <Desktop key={lease?.key ?? 'watch'} agent={agent} lease={lease} />)
+          ? <Suspense fallback={<div className="screen offline" role="status">Connecting…</div>}>
+            {tab === 'terminal' && lease ? <Shell agent={agent} lease={lease} /> : <Desktop key={lease?.key ?? 'watch'} agent={agent} lease={lease} />}
+          </Suspense>
           : <div className="screen offline">
             <img src="/brand/port-mascot.png" alt="" />
             <h3>{computer.ownerControl ? 'Private takeover active' : computer.status === 'starting' ? 'Starting desktop' : 'Computer is offline'}</h3>

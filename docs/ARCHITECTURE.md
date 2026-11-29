@@ -91,6 +91,8 @@ Phase 1 delivers Compose, a Caddy HTTPS overlay, and optional Cloudflare Tunnel 
 
 ## Desktop clients
 
+The web workspace loads its noVNC and xterm viewers on demand. Sign-in and workspace navigation can render before either client library downloads.
+
 The desktop preview uses Electron for a consistent Chromium renderer across macOS, Linux, and Windows. A local launcher opens the existing React workspace in a sandboxed window at the configured server origin, including loopback Compose. The browser and desktop app share the same session policies, noVNC and terminal renderers, and server-enforced takeover. CI builds platform installers and publishes previews with checksums from version tags. Use the browser for identity flows that require third-party redirects. Full platform passkey, scaling, clipboard, and code-signing verification remains part of release readiness. [Electron security guide](https://www.electronjs.org/docs/latest/tutorial/security)
 
 ## Vault, connectors, and MCP

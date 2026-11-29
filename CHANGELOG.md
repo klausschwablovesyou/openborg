@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.15.1
+
+- Load the desktop and terminal viewers on demand so sign-in and workspace navigation download less JavaScript.
+
 ## 0.15.0
 
 - Added workspace file uploads and downloads for running agents in the web and desktop clients.
