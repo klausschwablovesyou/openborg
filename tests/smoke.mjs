@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import WebSocket from 'ws'
@@ -350,6 +351,66 @@ assert.ok(recoveredFiles.includes('report.txt'))
 assert.ok(!recoveredFiles.includes('halt-finished'))
 assert.equal((await runPrompt(base, profilePrompt)).output, profile)
 
+if (process.env.OPENBORG_TEST_RECOVERY === '1') {
+  const compose = (...args) => execFileSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'tests/compose.yml', ...args], {
+    encoding: 'utf8', timeout: 90000,
+  })
+  const restartDispatcher = () => compose('up', '-d', 'dispatcher')
+  compose('stop', 'dispatcher')
+  const offlineName = 'Schedule due with the dispatcher offline'
+  const schedule = await call('/api/automations', {
+    name: offlineName, agent: agent.id, prompt: profilePrompt, kind: 'once',
+    when: new Date(Date.now() + 2200).toISOString(),
+  }, { status: 201 })
+  await call(base + '/computer', { action: 'stop' })
+  compose('stop', 'api', 'db')
+  await wait(2500)
+  compose('up', '-d', '--wait', 'api', 'dispatcher')
+  const catchup = await until(async () => {
+    const list = await call('/api/automations')
+    return list.history.find(item => item.name === offlineName && item.status === 'completed')
+  }, 'missed scheduled occurrence after service restart', 120000)
+  assert.equal((await getRun(catchup.run_id)).output, profile)
+  assert.equal((await call('/api/automations')).automations.find(item => item.id === schedule.id).next_run_at, null)
+
+  await call(sendGrant, { agent: agent.id, allow: true })
+  const name = 'Slack lost receipt recovery'
+  const automation = await call('/api/automations', {
+    name, agent: agent.id, prompt: 'Propose a lost-receipt Slack message using ' + sendCredential.id + '.', kind: 'webhook',
+  }, { status: 201 })
+  const webhook = key => fetch(origin + '/api/hooks/' + automation.id, {
+    method: 'POST', headers: { authorization: 'Bearer ' + automation.webhookToken, 'idempotency-key': key },
+  })
+  const kicked = await webhook('first')
+  assert.equal(kicked.status, 200)
+  const { run } = await kicked.json()
+  await until(async () => (await getRun(run))?.approval?.status === 'pending', 'recovery approval')
+  await call(base + '/runs/' + run + '/approval', { decision: 'allow' }, { status: 204 })
+  const observedSends = () => Number(compose('exec', '-T', 'claude-fixture', 'node', '--input-type=module', '-e',
+    "const r=await fetch('http://localhost:8080/slack/recovery-observations'); console.log((await r.json()).lostSlackRequests)"))
+  await until(() => observedSends() === 1, 'Slack has received a write with no receipt', 10000)
+  compose('kill', '-s', 'SIGKILL', 'dispatcher')
+  restartDispatcher()
+  await until(async () => (await getRun(run))?.review_reason === 'slack_message', 'uncertain send marked for review')
+  const interrupted = await getRun(run)
+  assert.equal(interrupted.status, 'interrupted')
+  assert.equal(interrupted.approval.status, 'uncertain')
+  assert.equal((await call(base + '/computer')).status, 'stopped', 'the old desktop stopped before the run was recovered')
+  const rejected = await webhook('second')
+  assert.equal(rejected.status, 409)
+  assert.deepEqual(await (await webhook('first')).json(), { duplicate: true, run }, 'dedup survives restart and the review hold')
+  await call('/api/automations/' + automation.id + '/run', {}, { status: 409 })
+  const list = await call('/api/automations')
+  assert.equal(list.automations.find(item => item.id === automation.id).review_run, run)
+  assert.equal(list.history.filter(item => item.name === offlineName).length, 1)
+  assert.equal(observedSends(), 1)
+  await call(secondPath + '/runs/' + run + '/review', {}, { status: 409 })
+  await call(base + '/runs/' + run + '/review', {}, { status: 204 })
+  assert.ok((await getRun(run)).reviewed_at)
+  assert.equal((await call('/api/automations')).automations.find(item => item.id === automation.id).review_run, null)
+  assert.equal(observedSends(), 1, 'acknowledging the review does not resend the write')
+  await call('/api/automations/' + automation.id + '/pause', { paused: true })
+}
 await call(secondPath + '/computer', { action: 'stop' })
 await call(base + '/computer', { action: 'stop' })
 console.log('Passed authenticated VNC, private takeover, terminal, tool execution, isolated browser and workspace persistence, and automation checks')

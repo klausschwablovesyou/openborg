@@ -3,12 +3,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 type Agent = { id: string; name: string }
 type Automatic = {
   id: string; name: string; agent_name: string; profile_name: string; kind: 'once' | 'cron' | 'webhook'
-  notification_channel: string | null
+  notification_channel: string | null; agent_id: string; review_run: string | null
   cron: string | null; timezone: string; next_run_at: string | null; paused: boolean
 }
 type Occurrence = {
   name: string; agent_id: string; run_id: string | null; scheduled_for: string; source: string; reason: string | null
-  status: string | null; error: string | null; ready_attempts: number | null
+  status: string | null; review_reason: string | null; error: string | null; ready_attempts: number | null
   notification_state: string | null; notification_error: string | null
 }
 type ScheduleData = { automations: Automatic[]; history: Occurrence[] }
@@ -127,9 +127,16 @@ export function Automations({ agents, close, request }: {
             <button disabled={busy} onClick={() => act(async () => {
               await request('/automations/' + item.id + '/pause', { paused: !item.paused })
             })}>{item.paused ? 'Resume' : 'Pause'}</button>
-            <button disabled={busy || item.paused} onClick={() => act(async () => { await request('/automations/' + item.id + '/run', {}) })}>Run now</button>
+            <button disabled={busy || item.paused || !!item.review_run} onClick={() => act(async () => { await request('/automations/' + item.id + '/run', {}) })}>Run now</button>
           </div>
         </div>
+        {item.review_run && <div className="approval">
+          <strong>Needs review</strong>
+          <p>Check the previous run and its external changes before resuming this automation.</p>
+          <button disabled={busy} onClick={() => act(async () => {
+            await request('/agents/' + item.agent_id + '/runs/' + item.review_run + '/review', {})
+          })}>Mark reviewed</button>
+        </div>}
         <p>{item.paused ? 'Paused' : item.kind === 'webhook' ? 'Webhook' : item.next_run_at ? 'Next run ' + date(item.next_run_at) : 'One-time schedule complete'}</p>
         {item.notification_channel && <p>Slack · {item.notification_channel}</p>}
         {item.cron && <p><code>{item.cron}</code> · {item.timezone}</p>}
@@ -139,7 +146,7 @@ export function Automations({ agents, close, request }: {
         <ul className="vault-records">{data.history.map((item, i) => <li key={item.run_id ?? item.name + item.scheduled_for + i}>
           <div className="key-row">
             <div><strong>{item.name}</strong><p>{date(item.scheduled_for)} · {item.source}{item.ready_attempts && item.ready_attempts > 1 ? ' · Attempt ' + item.ready_attempts : ''}</p></div>
-            <span className="chip">{item.status ?? 'Skipped'}</span>
+            <span className="chip">{item.review_reason ? 'Needs review' : item.status ?? 'Skipped'}</span>
           </div>
           {item.notification_state && <p>Slack · {item.notification_state}{item.notification_error ? ' · ' + item.notification_error : ''}</p>}
           {(item.error || item.reason) && <p>{item.error || item.reason}</p>}

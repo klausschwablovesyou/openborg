@@ -304,10 +304,11 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
   const { id } = await getAgent(request.params.id)
   const result = await db.query(`
     SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.cancel_requested,
-      COALESCE(p.name, 'Default') AS profile,
+      COALESCE(p.name, 'Default') AS profile, v.reason AS review_reason, r.reviewed_at,
       CASE WHEN a.run_id IS NOT NULL THEN jsonb_build_object('channel',a.channel,'message',a.message,
         'connection',c.name,'status',a.status) END AS approval
     FROM runs r LEFT JOIN slack_approvals a ON a.run_id=r.id LEFT JOIN vault_credentials c ON c.id=a.credential_id
+    LEFT JOIN run_reviews v ON v.id=r.id
     LEFT JOIN browser_profiles p ON p.id::text = r.browser_profile AND p.agent_id = r.agent_id
     WHERE r.agent_id = $1 ORDER BY r.created_at DESC LIMIT 40
   `, [id])
@@ -359,6 +360,18 @@ app.post<{ Params: { id: string; run: string } }>('/api/agents/:id/runs/:run/app
     if (!result.rowCount) throw new RuntimeError(409, 'This approval is no longer available')
     return reply.code(204).send()
   })
+})
+
+app.post<{ Params: { id: string; run: string } }>('/api/agents/:id/runs/:run/review', async (request, reply) => {
+  const run = z.uuid().parse(request.params.run)
+  await lockAgent(request.params.id, async ({ id }, client) => {
+    const { rowCount } = await client.query(`
+      UPDATE runs SET reviewed_at=now() WHERE id=$1 AND agent_id=$2 AND reviewed_at IS NULL
+        AND EXISTS (SELECT 1 FROM run_reviews v WHERE v.id=runs.id)
+    `, [run, id])
+    if (!rowCount) throw new RuntimeError(409, 'This run no longer needs review')
+  })
+  return reply.code(204).send()
 })
 
 app.server.on('upgrade', async (req, socket, head) => {

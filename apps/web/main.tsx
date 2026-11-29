@@ -18,9 +18,11 @@ type Agent = { id: string; name: string; provider: Provider; model: string; reso
 type SlackApproval = { channel: string; connection: string; message: string; status: string }
 const approvalStatus: Record<string, string> = {
   allowed: 'Approved', denied: 'Denied', expired: 'Expired', sending: 'Sending…', sent: 'Sent',
-  failed: 'Could not send', uncertain: 'Check Slack before retrying',
+  failed: 'Could not send', uncertain: 'Delivery unconfirmed',
 }
-type Run = { approval: SlackApproval | null; id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
+type Run = {
+  review_reason: 'slack_message' | 'slack_notification' | 'interrupted' | null; reviewed_at: string | null
+  approval: SlackApproval | null; id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
 type Computer = {
   status: 'stopped' | 'starting' | 'running'; ownerControl: boolean; haltState: 'enabled' | 'stopping' | 'halted'
 }
@@ -246,6 +248,12 @@ function CreateAgent({ close, create }: { close: () => void; create: (agent: Age
   </dialog>
 }
 
+const reviewDescription = {
+  slack_message: 'Check the destination in Slack before repeating this message.',
+  slack_notification: 'Check Slack for the automation notification before repeating it.',
+  interrupted: 'Check the workspace and any external changes before repeating this task.',
+}
+
 function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent) => void }) {
   const [editingModel, setEditingModel] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -339,6 +347,12 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       setRuns(await api<Run[]>(base + '/runs'))
     })
   }
+  function markReviewed(runId: string) {
+    void action('review', async () => {
+      await api(base + '/runs/' + runId + '/review', {})
+      setRuns(await api<Run[]>(base + '/runs'))
+    })
+  }
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!prompt.trim()) return
@@ -381,7 +395,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
           {!runs.length && <div className="conversation-empty"><span className="prompt-glyph">&gt;_</span><h3>Give {agent.name} a task</h3><p>Ask your agent to research a page, use its desktop, or save a file to the workspace.</p></div>}
           {runs.map(run => <article className="run" key={run.id}>
             <div className="message user"><span>You</span><p>{run.prompt}</p></div>
-            <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.status}</small></span>
+            <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
               <p>{run.output || (activeRun(run) ? 'Working…' : '')}</p>{run.error && <p className="error">{run.error}</p>}
               {run.approval && <div className="approval" aria-label="Slack message">
@@ -395,6 +409,11 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
                   </div>
                   : <small>{approvalStatus[run.approval.status] ?? 'Approval unavailable'}</small>}
               </div>}
+              {run.review_reason && <div className="approval">
+                <p>{reviewDescription[run.review_reason]}</p>
+                <button disabled={!!pending} onClick={() => markReviewed(run.id)}>Mark reviewed</button>
+              </div>}
+              {run.reviewed_at && <small>Reviewed</small>}
             </div>
           </article>)}
           <div ref={bottom} />

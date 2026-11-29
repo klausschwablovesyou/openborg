@@ -44,6 +44,7 @@ export async function migrate() {
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS automation_id uuid REFERENCES automations(id);
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT now();
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS ready_attempts int NOT NULL DEFAULT 0;
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
       CREATE TABLE IF NOT EXISTS automation_occurrences (
         automation_id uuid NOT NULL REFERENCES automations(id), trigger_key text NOT NULL,
         source text NOT NULL, scheduled_for timestamptz NOT NULL,
@@ -88,6 +89,18 @@ export async function migrate() {
         attempts int NOT NULL DEFAULT 0, available_at timestamptz NOT NULL DEFAULT now(), error text
       );
       CREATE INDEX IF NOT EXISTS notification_outbox_pending ON notification_outbox (available_at) WHERE state = 'pending';
+      CREATE OR REPLACE VIEW run_reviews AS
+        SELECT r.id, r.agent_id, r.automation_id, r.created_at,
+          CASE WHEN s.status = 'uncertain' THEN 'slack_message'
+            WHEN n.state = 'uncertain' THEN 'slack_notification' ELSE 'interrupted' END AS reason
+        FROM runs r
+        LEFT JOIN slack_approvals s ON s.run_id = r.id
+        LEFT JOIN notification_outbox n ON n.run_id = r.id
+        WHERE r.reviewed_at IS NULL AND r.status NOT IN ('queued','running') AND (
+          s.status = 'uncertain' OR n.state = 'uncertain' OR (
+            r.status = 'interrupted' AND EXISTS (SELECT 1 FROM model_calls m WHERE m.run_id = r.id)
+          )
+        );
       CREATE TABLE IF NOT EXISTS owner_sessions (
         token_hash text PRIMARY KEY, expires_at timestamptz NOT NULL
       );

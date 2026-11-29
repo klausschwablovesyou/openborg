@@ -43,6 +43,11 @@ async function enqueue(client: PoolClient, item: Automation, key: string, source
     if (source !== 'schedule') throw new RuntimeError(409, 'Resume the agent before running this automation')
     return { duplicate: false, run: null, deferred: true }
   }
+  const review = await client.query('SELECT id FROM run_reviews WHERE automation_id=$1 LIMIT 1', [item.id])
+  if (review.rowCount) {
+    if (source !== 'schedule') throw new RuntimeError(409, 'Review the previous run before running this automation')
+    return { duplicate: false, run: null, deferred: true }
+  }
   const active = await client.query("SELECT id FROM runs WHERE agent_id = $1 AND status IN ('queued','running')", [item.agent_id])
   let reason: string | undefined
   if (active.rowCount) {
@@ -72,6 +77,7 @@ export async function scheduleDue() {
     const result = await client.query<Automation>(`
       SELECT a.* FROM automations a JOIN agents g ON g.id = a.agent_id
       WHERE NOT a.paused AND a.next_run_at <= now() AND g.halt_state = 'enabled'
+        AND NOT EXISTS (SELECT 1 FROM run_reviews v WHERE v.automation_id=a.id)
       ORDER BY a.next_run_at FOR UPDATE OF a SKIP LOCKED LIMIT 1
     `)
     const item = result.rows[0]
@@ -89,15 +95,17 @@ export function automations(app: FastifyInstance) {
     const [items, history] = await Promise.all([
       db.query(`
         SELECT a.id,a.name,a.agent_id,a.kind,a.cron,a.timezone,a.next_run_at,a.paused,g.name AS agent_name,
-          COALESCE(p.name, 'Default') AS profile_name, a.condition, a.notification_channel
+          COALESCE(p.name, 'Default') AS profile_name, a.condition, a.notification_channel,
+          a.agent_id, (SELECT v.id FROM run_reviews v WHERE v.automation_id=a.id ORDER BY v.created_at LIMIT 1) AS review_run
         FROM automations a JOIN agents g ON g.id=a.agent_id
         LEFT JOIN browser_profiles p ON p.id::text=a.browser_profile AND p.agent_id=a.agent_id
         ORDER BY a.created_at DESC
       `),
       db.query(`
         SELECT e.scheduled_for,e.source,e.reason,e.run_id,a.name,a.agent_id,
-          r.status,r.error,r.ready_attempts,n.state AS notification_state,n.error AS notification_error
+          r.status,r.error,r.ready_attempts,v.reason AS review_reason,n.state AS notification_state,n.error AS notification_error
         FROM automation_occurrences e JOIN automations a ON a.id=e.automation_id LEFT JOIN runs r ON r.id=e.run_id
+        LEFT JOIN run_reviews v ON v.id=r.id
         LEFT JOIN notification_outbox n ON n.run_id=r.id
         ORDER BY e.created_at DESC LIMIT 40
       `),

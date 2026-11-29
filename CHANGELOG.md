@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.20.0
+
+- Added dispatcher crash recovery that fences orphaned desktop work before accepting new runs.
+- Added **Needs review** for interrupted model runs and unconfirmed Slack deliveries. The affected automation waits for owner acknowledgment, and OpenBorg never resends an unconfirmed write automatically.
+- Added fault-injection checks for a schedule due during a Compose service restart and a Slack send whose receipt is lost during a dispatcher crash.
+
 ## 0.19.0
 
 - Added **Emergency stop** and explicit resume per agent. The stop revokes desktop and terminal access, stops the computer, cancels its active run, and suspends new work until resumed.

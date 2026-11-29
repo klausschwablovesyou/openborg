@@ -6,6 +6,7 @@ function call(id, name, input) {
   return { type: 'tool_use', id, name, input }
 }
 let openaiCatalogReads = 0
+let lostSlackRequests = 0
 createServer(async (request, response) => {
   if (request.method === 'GET' && request.url.startsWith('/v1/models')) {
     let catalog
@@ -30,6 +31,9 @@ createServer(async (request, response) => {
     const model = { id: 'grok-4.7', input_modalities: ['text', 'image'], output_modalities: ['text'] }
     return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [model] }))
   }
+  if (request.method === 'GET' && request.url === '/slack/recovery-observations') {
+    return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ lostSlackRequests }))
+  }
   const gemini = request.url.startsWith('/v1/models/gemini-3.8-flash:streamGenerateContent?')
   if (!gemini && !['/v1/messages', '/v1/responses', '/slack/chat.postMessage'].includes(request.url)) return response.writeHead(404).end()
   const chunks = []
@@ -38,10 +42,16 @@ createServer(async (request, response) => {
   if (request.url === '/slack/chat.postMessage') {
     const { channel, text, mrkdwn, link_names, unfurl_links, unfurl_media } = payload
     if (request.headers.authorization !== 'Bearer xoxb-approved-message-fixture' ||
-        channel !== 'C0123456789' || text !== 'OpenBorg approved message' ||
+        channel !== 'C0123456789' || !['OpenBorg approved message', 'OpenBorg lost Slack receipt', 'OpenBorg unconfirmed message'].includes(text) ||
         [mrkdwn, link_names, unfurl_links, unfurl_media].some(value => value !== false)) {
       return response.writeHead(400).end()
     }
+    if (text === 'OpenBorg lost Slack receipt') {
+      lostSlackRequests++
+      // The provider received the request, but the dispatcher is killed before any reply.
+      return
+    }
+    if (text === 'OpenBorg unconfirmed message') return response.writeHead(503).end()
     return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
   }
   if (gemini) return geminiFixture(payload, response)
@@ -57,11 +67,15 @@ createServer(async (request, response) => {
   const priorAssistantTurns = messages.slice(promptIndex + 1).filter(message => message.role === 'assistant').length
   const profileCheck = messages[promptIndex]?.content === 'Report the browser profile ID.'
   const monitoring = /^Check denied monitoring access for ([0-9a-f-]{36})\.$/.exec(messages[promptIndex]?.content)
-  const slack = /^Propose a Slack message using ([0-9a-f-]{36})\.$/.exec(messages[promptIndex]?.content)
+  const slack = /^Propose (?:a|an) (Slack|lost-receipt Slack|unconfirmed Slack) message using ([0-9a-f-]{36})\.$/.exec(messages[promptIndex]?.content)
   let block
   if (slack) {
     if (!tools.some(tool => tool.name === 'slack_send')) block = { type: 'text', text: 'Slack send is unavailable.' }
-    else if (!priorAssistantTurns) block = call('toolu_slack', 'slack_send', { connection: slack[1], channel: 'C0123456789', text: 'OpenBorg approved message' })
+    else if (!priorAssistantTurns) {
+      const text = slack[1] === 'lost-receipt Slack' ? 'OpenBorg lost Slack receipt'
+        : slack[1] === 'unconfirmed Slack' ? 'OpenBorg unconfirmed message' : 'OpenBorg approved message'
+      block = call('toolu_slack', 'slack_send', { connection: slack[2], channel: 'C0123456789', text })
+    }
     else block = { type: 'text', text: last[0].content[0].text }
   } else if (messages[promptIndex]?.content === 'Start the emergency stop fixture.') {
     block = priorAssistantTurns ? { type: 'text', text: 'The command finished.' }

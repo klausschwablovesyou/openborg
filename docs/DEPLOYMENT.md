@@ -55,6 +55,10 @@ path "secret/data/openborg/cloudflare" {
 
 When rotating the OpenBao service token, update `.env` and recreate the API and dispatcher. Rotate referenced provider values at the secret store. OpenBorg reads their current values on the next allowed connector call.
 
+## Review interrupted work
+
+After a dispatcher crash, OpenBorg stops computers for orphaned runs, keeps their volumes, and retries eligible scheduled runs that never contacted a model. Open **Automations** or the agent conversation for a **Needs review** result. Check the workspace or destination before choosing **Mark reviewed**. Acknowledgment clears the automation hold and lets future due occurrences run under their existing schedule. To repeat an action, first verify what already happened, then start a new run. A Slack request with a lost receipt may already have reached the channel.
+
 ## Slack
 
 Create a Slack bot and invite it to the channels it should access. Use the corresponding history scopes for reads, and `chat:write` for automation notifications or owner-approved agent messages. Add a **Slack bot** credential in Vault, enter the allowed channel IDs, and grant it to the agents that need access. For writes, choose **Allow automation notifications**, **Allow agent messages with approval**, or both. To enable approved messaging on an existing installation, create and grant a Slack credential with that option selected. Review the exact text and channel in the conversation and choose **Allow once** or **Deny** within 90 seconds. Each run can propose one message. [Slack history](https://docs.slack.dev/reference/methods/conversations.history/) · [Slack posting](https://docs.slack.dev/reference/methods/chat.postMessage/)

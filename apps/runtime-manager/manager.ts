@@ -206,7 +206,7 @@ async function start(id: string, resolution: string, profile: string) {
 app.addHook('onRequest', async (request, reply) => {
   if (request.url === '/health') return
   const route = request.routeOptions.url
-  const permission = route === '/agents/:id/tools/:key' || route === '/agents/:id/prepare' ? 'run'
+  const permission = route === '/agents/:id/tools/:key' || route === '/agents/:id/prepare' || route === '/agents/:id/recover' ? 'run'
     : route === '/agents/:id/lease' || route === '/agents/:id/lease/:key' ? undefined : 'owner'
   const header = request.headers.authorization
   if (permission ? !authorized(permission, header) : !authorized('owner', header) && !authorized('run', header)) {
@@ -278,6 +278,20 @@ app.post<{ Params: { id: string } }>('/agents/:id/halt', async (request, reply) 
   if (lifecycle.has(id)) return reply.code(503).send({ error: 'Waiting for an earlier computer operation to stop' })
   await stop(id)
   return reply.code(204).send()
+})
+app.post<{ Params: { id: string } }>('/agents/:id/recover', async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  if (halted.has(id) || state(id)?.mode === 'owner') return reply.code(204).send()
+  if (lifecycle.has(id)) return reply.code(409).send({ error: 'Waiting for computer startup to finish' })
+  lifecycle.add(id)
+  try {
+    leases.delete(id)
+    for (const client of watchers.get(id) ?? []) client.terminate()
+    await stop(id)
+    return reply.code(204).send()
+  } finally {
+    lifecycle.delete(id)
+  }
 })
 app.post<{ Params: { id: string } }>('/agents/:id/resume', async (request, reply) => {
   halted.delete(idSchema.parse(request.params.id))

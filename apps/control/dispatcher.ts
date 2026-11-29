@@ -140,7 +140,8 @@ async function execute(run: Run) {
     }
   } finally {
     clearInterval(timer)
-    if (key) await runtime(base + '/lease/' + key, 'DELETE').catch(() => {})
+    if (status === 'interrupted') await runtime(base + '/recover', 'POST', {})
+    else if (key) await runtime(base + '/lease/' + key, 'DELETE').catch(() => {})
     await db.query(`
       UPDATE slack_approvals SET status=CASE WHEN status='sending' THEN 'uncertain' ELSE 'expired' END
       WHERE run_id=$1 AND status IN ('pending','allowed','sending')
@@ -155,7 +156,8 @@ async function execute(run: Run) {
       INSERT INTO notification_outbox (run_id,credential_id,channel,state)
       SELECT f.id,a.notification_credential,a.notification_channel,'pending' FROM final f
       JOIN automations a ON a.id=f.automation_id JOIN agents g ON g.id=a.agent_id
-      WHERE g.halt_state = 'enabled' AND f.status IN ('completed','failed','interrupted','cancelled')
+      WHERE g.halt_state = 'enabled' AND f.status IN ('completed','failed','cancelled')
+        AND NOT EXISTS (SELECT 1 FROM slack_approvals s WHERE s.run_id=f.id AND s.status='uncertain')
         AND a.notification_credential IS NOT NULL AND a.notification_channel IS NOT NULL
       ON CONFLICT DO NOTHING
     `, [run.id, output, status, error ?? null, run.ready_attempts])
@@ -169,20 +171,38 @@ try {
   if (!hold.rows[0].held) throw new Error('Another dispatcher is active')
   lock.on('error', terminate)
   await db.query(`
-    UPDATE runs r SET status = 'queued', available_at = now(), error = 'Retrying computer setup after restart'
-    WHERE status = 'running' AND automation_id IS NOT NULL AND NOT cancel_requested AND ready_attempts < 3
-      AND NOT EXISTS (SELECT 1 FROM model_calls c WHERE c.run_id = r.id)
-  `)
-  await db.query(`
-    UPDATE runs SET status = 'interrupted', finished_at = now(),
-      error = 'Previous execution was interrupted. Review the workspace before retrying.'
-    WHERE status = 'running'
-  `)
-  await db.query(`
     UPDATE slack_approvals SET status=CASE WHEN status='sending' THEN 'uncertain' ELSE 'expired' END
     WHERE status IN ('pending','allowed','sending')
   `)
   await db.query("UPDATE notification_outbox SET state='uncertain',error='Dispatcher stopped before delivery was confirmed' WHERE state='sending'")
+  const orphans = await db.query<{ agent_id: string }>("SELECT DISTINCT agent_id FROM runs WHERE status='running'")
+  for (const { agent_id } of orphans.rows) {
+    while (!shutdown.signal.aborted) {
+      try {
+        await runtime('/agents/' + agent_id + '/recover', 'POST', {})
+        break
+      } catch (failure) {
+        if (!(failure instanceof RuntimeError) || ![409, 503].includes(failure.status)) throw failure
+        await sleep(1000, undefined, { signal: shutdown.signal }).catch(() => {})
+      }
+    }
+  }
+  if (!shutdown.signal.aborted) await db.query(`
+    WITH orphaned AS (
+      SELECT r.id, r.automation_id, r.cancel_requested, r.ready_attempts,
+        EXISTS (SELECT 1 FROM model_calls c WHERE c.run_id = r.id) AS model_started
+      FROM runs r WHERE r.status='running' FOR UPDATE
+    ), decisions AS (
+      SELECT id, model_started, automation_id IS NOT NULL AND NOT cancel_requested AND ready_attempts < 3
+        AND NOT model_started AS retry_setup FROM orphaned
+    )
+    UPDATE runs SET status=CASE WHEN o.retry_setup THEN 'queued' WHEN cancel_requested AND NOT o.model_started
+        THEN 'cancelled' ELSE 'interrupted' END,
+      available_at=now(), finished_at=CASE WHEN o.retry_setup THEN NULL ELSE now() END,
+      error=CASE WHEN o.retry_setup THEN 'Retrying computer setup after restart' WHEN NOT cancel_requested
+        THEN 'The dispatcher stopped during this task.' END
+    FROM decisions o WHERE runs.id=o.id
+  `)
   let notification: Promise<unknown> | undefined
   let catalogRefresh: Promise<void> | undefined
   let catalogStartup = true
