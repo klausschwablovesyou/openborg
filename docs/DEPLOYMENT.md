@@ -133,6 +133,8 @@ Use a public subnet and security group that allow ports 80 and 443 and scope SSH
 
 Point DNS at the printed IP. On the VM use `sudo cloud-init status --wait` to check first boot. The generated owner password and deployment settings are in `/opt/openborg/.env`. Add model API keys there through SSH and recreate the dispatcher when you want live models. Cloud-init contains the hostname and commit only.
 
+The release rehearsal checks the Compose HTTPS proxy using its local certificate authority. It verifies the secure session cookie and an authenticated desktop connection. The Droplet and EC2 pilot additionally verifies public DNS and certificate issuance.
+
 For an existing Ubuntu or Linux server, use the Compose steps in the [README](../README.md#deploy-on-your-server). For a dry run, add `--dry-run` to print the first-boot script without contacting the provider.
 
 ## Live release checks

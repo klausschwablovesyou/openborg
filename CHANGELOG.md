@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added release checks for interrupted emergency stops and authenticated desktop streaming through the HTTPS deployment proxy.
 - Added desktop passkey selection and a native sign-in regression test with a virtual authenticator.
 - Prevented iPhone Safari's automatic zoom when the owner focuses a form field.
 - Added a macOS-only signing rehearsal with Apple ID notarization support and staple verification for the DMG.

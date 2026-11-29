@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/release-rehearsal.yml', 'tests/release-drill.*', 'tests/owner-client.mjs', 'bin/openborg', 'docker-compose.yml', 'Dockerfile', 'infrastructure/deployment/**', 'infrastructure/agent-image/**']
+    paths: ['.github/workflows/release-rehearsal.yml', 'tests/release-drill.*', 'tests/owner-client.mjs', 'tests/tls-ingress.mjs', 'bin/openborg', 'docker-compose.yml', 'Dockerfile', 'infrastructure/deployment/**', 'infrastructure/agent-image/**']
 
 permissions:
   contents: read
@@ -49,3 +49,20 @@ jobs:
           docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges
           --security-opt seccomp=infrastructure/agent-image/chromium-seccomp.json -e HOME=/home/borgdesk
           --entrypoint node openborg-agent:local --input-type=module < tests/browser-addons.mjs
+      - name: Verify HTTPS and authenticated desktop ingress
+        env:
+          COMPOSE_FILE: docker-compose.yml:tests/compose.yml:infrastructure/deployment/compose.tls.yml
+          OPENBORG_DOMAIN: localhost
+          OPENBORG_ORIGIN: https://localhost
+        run: |
+          npm ci
+          docker compose up -d --wait
+          docker compose exec -T caddy sh -ec '
+            certificate=/data/caddy/pki/authorities/local/root.crt
+            for attempt in $(seq 1 15); do
+              if test -s "$certificate"; then exec cat "$certificate"; fi
+              sleep 1
+            done
+            exit 1
+          ' > "$RUNNER_TEMP/openborg-ca.pem"
+          NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/openborg-ca.pem" node --env-file=.env tests/tls-ingress.mjs

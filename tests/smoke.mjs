@@ -372,6 +372,26 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   const compose = (...args) => execFileSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'tests/compose.yml', ...args], {
     encoding: 'utf8', timeout: 90000,
   })
+  const guestRunning = id => execFileSync('docker', [
+    'inspect', '--format', '{{.State.Running}}', 'openborg-agent-' + id,
+  ], { encoding: 'utf8', timeout: 12000 }).trim() === 'true'
+  compose('stop', 'runtime')
+  assert.ok(guestRunning(agent.id), 'The guest should outlive the runtime manager for this check')
+  await call(base + '/halt', {}, { status: 503 })
+  assert.equal((await call(base + '/computer')).haltState, 'stopping')
+  compose('restart', 'api')
+  await until(() => fetch(origin + '/health').then(response => response.ok).catch(() => false), 'API after restart')
+  assert.equal((await call(base + '/computer')).haltState, 'stopping')
+  await call(base + '/resume', {}, { status: 409 })
+  await call(base + '/runs', { prompt: profilePrompt }, { status: 409 })
+  await assert.rejects(websocket(sockets + '/watch', 'RFB 003.'), /403/)
+  compose('up', '-d', '--wait', 'runtime')
+  await until(async () => (await call(base + '/computer')).haltState === 'halted', 'pending emergency stop after restart')
+  assert.equal(guestRunning(agent.id), false)
+  assert.ok(guestRunning(second.id), 'The other guest should continue running')
+  await call(base + '/resume', {})
+  console.log('Emergency stop recovered across API and runtime manager restarts')
+
   const restartDispatcher = () => compose('up', '-d', 'dispatcher')
   compose('stop', 'dispatcher')
   const offlineName = 'Schedule due with the dispatcher offline'
