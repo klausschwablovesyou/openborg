@@ -1,0 +1,72 @@
+'use strict'
+
+const { app, BrowserWindow, ipcMain, session } = require('electron')
+const { join } = require('node:path')
+const { pathToFileURL } = require('node:url')
+const { parseServer, sameOrigin } = require('./server.cjs')
+
+app.enableSandbox()
+const securePreferences = { contextIsolation: true, nodeIntegration: false, sandbox: true }
+const launcherURL = pathToFileURL(join(__dirname, 'launcher.html')).href
+let launcher
+let workspace
+
+function restrictNavigation(contents, allowed = () => false) {
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  for (const event of ['will-navigate', 'will-redirect', 'will-frame-navigate']) {
+    contents.on(event, details => {
+      if (!allowed(details.url)) details.preventDefault()
+    })
+  }
+}
+
+function openLauncher() {
+  launcher = new BrowserWindow({
+    title: 'OpenBorg', width: 500, height: 420, minWidth: 380, minHeight: 380,
+    backgroundColor: '#12191c', autoHideMenuBar: true,
+    webPreferences: { ...securePreferences, preload: join(__dirname, 'preload.cjs') }
+  })
+  restrictNavigation(launcher.webContents)
+  launcher.once('closed', () => { launcher = undefined })
+  void launcher.loadURL(launcherURL)
+}
+
+ipcMain.handle('openborg:connect', async (event, input) => {
+  if (!launcher || event.sender !== launcher.webContents || event.senderFrame !== event.sender.mainFrame
+      || event.senderFrame.url !== launcherURL || typeof input !== 'string') {
+    throw new Error('Connect from the OpenBorg launcher.')
+  }
+  let url
+  try { url = parseServer(input) } catch (error) {
+    throw new Error(error instanceof TypeError ? 'Enter a complete server address.' : error.message)
+  }
+  if (workspace) throw new Error('Close the current workspace to connect to another server.')
+  const storage = session.fromPartition('persist:openborg-workspaces')
+  storage.setPermissionCheckHandler(() => false)
+  storage.setPermissionRequestHandler((_contents, _permission, decide) => decide(false))
+  const window = new BrowserWindow({
+    title: `OpenBorg · ${url.host}`, width: 1440, height: 960, minWidth: 480, minHeight: 540,
+    show: false, backgroundColor: '#12191c', autoHideMenuBar: true,
+    webPreferences: { ...securePreferences, session: storage }
+  })
+  workspace = window
+  window.on('page-title-updated', event => event.preventDefault())
+  restrictNavigation(window.webContents, destination => sameOrigin(destination, url.origin))
+  window.once('closed', () => {
+    workspace = undefined
+    launcher?.show()
+  })
+  try {
+    await window.loadURL(url.href)
+    window.show()
+    launcher.hide()
+    return url.origin
+  } catch {
+    if (!window.isDestroyed()) window.destroy()
+    throw new Error(`Could not open ${url.origin}. Check the server address, network and certificate.`)
+  }
+})
+
+app.whenReady().then(openLauncher)
+app.on('activate', () => { if (!launcher && !workspace) openLauncher() })
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

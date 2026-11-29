@@ -1,0 +1,17 @@
+:root {
+  color-scheme: dark;
+  background: #12191c;
+  color: #eaf3f3;
+  font: 16px system-ui, sans-serif;
+}
+body { margin: 0; }
+main { max-width: 440px; padding: 28px; margin: auto; }
+h1 { display: flex; align-items: center; gap: 12px; margin: 0 0 24px; font-size: 28px; }
+img { width: 48px; height: 48px; border-radius: 12px; }
+label { display: block; font-weight: 650; margin-bottom: 8px; }
+input, button { font: inherit; border-radius: 8px; padding: 11px 12px; }
+input { box-sizing: border-box; width: 100%; border: 1px solid #39545a; background: #182328; color: inherit; }
+button { background: #5bdbcd; color: #122322; border: 0; font-weight: 650; cursor: pointer; }
+button:disabled { opacity: .6; cursor: wait; }
+p { color: #b4c5c7; line-height: 1.45; font-size: .875rem; }
+:focus-visible { outline: 2px solid #5bdbcd; outline-offset: 3px; }

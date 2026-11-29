@@ -2,6 +2,14 @@
 
 OpenBorg runs the same Compose stack on local Docker and Ubuntu 24.04 VMs. The VM command launches the machine and supplies a first-boot script that installs Docker Engine, fetches the exact published Git commit, and starts OpenBorg with Caddy.
 
+## Desktop app
+
+Download the `.dmg` for Apple Silicon or Intel Macs, the amd64 `.deb` for Debian or Ubuntu, or the x64 Windows `.exe`. Each preview release includes `SHA256SUMS`. The macOS preview is ad-hoc signed and the Windows preview is unsigned, so installation may require an operating-system approval. [GitHub Releases](https://github.com/ktamas77/openborg/releases)
+
+Launch the app, enter your server's HTTPS address or the local Docker URL (`http://localhost:4080`), and sign in with your owner password. Close the workspace window to return to the launcher and connect to another server. Use a regular browser for passkey sign-in or access gateways that redirect to a different sign-in origin while the preview's platform support is being verified.
+
+To run the desktop client from source, use `npm --prefix apps/desktop ci` followed by `npm --prefix apps/desktop start`. Run `npm --prefix apps/desktop run package` to build an installer for the current platform.
+
 ## Provision a VM
 
 Sign in to your cloud CLI and choose the public DNS hostname you will use. The deploy command uses the current checkout's commit, or the exact 40-character Git commit in `OPENBORG_REF`. The commit must be published in the OpenBorg repository.

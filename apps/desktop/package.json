@@ -1,0 +1,49 @@
+{
+  "name": "openborg-desktop",
+  "version": "0.8.0",
+  "description": "Watch and control your OpenBorg agents from a desktop app.",
+  "author": "OpenBorg contributors",
+  "license": "MIT",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "package": "electron-builder --publish never",
+    "test": "node --test *.test.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.openborg.desktop",
+    "productName": "OpenBorg",
+    "artifactName": "OpenBorg-${version}-${os}-${arch}.${ext}",
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "server.cjs",
+      "launcher.html",
+      "launcher.js",
+      "launcher.css",
+      "port.png"
+    ],
+    "mac": {
+      "target": "dmg",
+      "icon": "port.png",
+      "category": "public.app-category.productivity",
+      "identity": "-",
+      "entitlements": "entitlements.mac.plist",
+      "entitlementsInherit": "entitlements.mac.plist"
+    },
+    "linux": {
+      "target": "deb",
+      "icon": "port.png",
+      "category": "Utility"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "port.png"
+    }
+  }
+}

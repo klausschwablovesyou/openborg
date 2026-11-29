@@ -28,6 +28,8 @@ This slice gives the model broad desktop and per-agent shell capabilities. Use i
 
 ## Operations
 
+The desktop preview accepts HTTPS servers and loopback HTTP for local Docker. The workspace gets a sandboxed Chromium renderer with no Node.js access or launcher bridge. Navigation is restricted to the configured origin, pop-ups and device permissions are denied, and TLS certificate errors use Chromium defaults. Accessing an OpenBorg server through the desktop app still requires trusting that server.
+
 Emergency stop disables new runs, fences the active lease, cancels the provider request, stops worker execution and closes input and terminal sessions. Record incomplete external work with its side-effect status. Preserve volumes for a deliberate restart. Test cross-agent access denial, public port exposure, monitor-only input rejection, resource exhaustion, secret disclosure through tool results, and malicious page instructions before release.
 
 Distribute pinned images, scan dependencies, and run backup restore drills. Verify disk quotas on the chosen filesystem rather than inferring them from container limits. Use a quota-backed volume or equivalent enforceable limit for each agent in production.

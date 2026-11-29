@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.8.0
+
+- Added a desktop preview for macOS, Linux, and Windows with the same Linux desktop viewing, takeover, and terminal as the browser workspace.
+- Added desktop installer builds, tagged preview releases with SHA-256 checksums, and a CI exercise for desktop takeover against Compose.
+
 ## 0.7.0
 
 - Added commit-pinned DigitalOcean Droplet and AWS EC2 provisioning commands with a dry-run option.

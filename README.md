@@ -32,6 +32,10 @@ Ask your agent to research a site and save a report. Follow along in the live de
 | [![Live desktop with keyboard and mouse control enabled](docs/screenshots/remote-control.png)](docs/screenshots/remote-control.png) | [![Interactive remote terminal running Linux commands in the agent workspace](docs/screenshots/remote-terminal.png)](docs/screenshots/remote-terminal.png) |
 | Use the actual desktop for sign-ins or to pick up a task yourself. | Work in the same persistent filesystem as the agent. |
 
+## Desktop app
+
+Use OpenBorg in your browser or install the desktop preview for macOS, Linux, or Windows. Enter your server’s HTTPS address, or `http://localhost:4080` for local Docker. Both clients open the same workspace with full Linux desktop viewing, keyboard and mouse takeover, and the terminal. [Desktop preview downloads](https://github.com/ktamas77/openborg/releases) · [Setup and platform notes](docs/DEPLOYMENT.md#desktop-app)
+
 ## Quick start
 
 Install Docker Engine 28 or newer with Compose and Chromium-compatible user namespaces. From a new checkout, create private settings and start the stack.
@@ -92,7 +96,7 @@ OpenBorg currently targets a trusted, single owner. The agent has broad access t
 
 **Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude and OpenAI, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub, background automations, Doppler-backed GitHub and Slack credentials, and Slack status notifications.
 
-**Planned** — More providers, more credential brokers and notification channels, additional first-party connectors, and custom MCP servers. The release roadmap includes desktop apps for macOS, Linux, and Windows, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
+**Planned** — More providers, more credential brokers and notification channels, additional first-party connectors, custom MCP servers, signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
 
 ## Tests
 
