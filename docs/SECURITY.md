@@ -15,6 +15,8 @@ Full GUI input and arbitrary shell are broad authority. A graphical terminal can
 
 ## First-slice limits
 
+Inbound MCP keys are shown once, stored as digests, and scoped to explicit agent IDs or a separate all-agent grant. Write scopes are independent. The endpoint validates the bearer key and request origin, and each tool rechecks revocation and the agent grant.
+
 A requested self-rename is a proposal. Only an authenticated owner can apply the exact name to that agent.
 
 State exports require an owner session. Agent archives can contain active browser sessions. The global database export contains encrypted vault records, and the original vault key remains with the deployment secrets. Protect the downloaded files.

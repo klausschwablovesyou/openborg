@@ -23,7 +23,7 @@ import { importSlackAttachments, queueSlackRun, reactToSlackTask, slackTaskAllow
 
 type Run = {
   id: string; agent_id: string; prompt: string; provider: Provider; browser_profile: string; model: string; instructions: string
-  automation_id: string | null; ready_attempts: number; current_profile: string; resolution: string
+  automation_id: string | null; mcp_key_id: string | null; ready_attempts: number; current_profile: string; resolution: string
   slack_binding: string | null; slack_thread: string | null
 }
 const active = new Map<string, Promise<void>>()
@@ -46,7 +46,7 @@ async function execute(run: Run) {
   let key: string | undefined
   let status = 'completed'
   let error: string | undefined
-  let preparing = !!(run.automation_id || run.slack_binding)
+  let preparing = !!(run.automation_id || run.mcp_key_id || run.slack_binding)
   const timer = setInterval(async () => {
     try {
       const snapshot = output
@@ -210,12 +210,12 @@ try {
   if (!shutdown.signal.aborted) {
     const recovered = await db.query<{ run_id: string }>(`
     WITH orphaned AS (
-      SELECT r.id, r.automation_id, r.cancel_requested, r.ready_attempts,
+      SELECT r.id, r.automation_id, r.mcp_key_id, r.cancel_requested, r.ready_attempts,
         EXISTS (SELECT 1 FROM slack_events e WHERE e.run_id=r.id) AS slack_task,
         EXISTS (SELECT 1 FROM model_calls c WHERE c.run_id = r.id) AS model_started
       FROM runs r WHERE r.status='running' FOR UPDATE
     ), decisions AS (
-      SELECT id, model_started, (automation_id IS NOT NULL OR slack_task) AND NOT cancel_requested AND ready_attempts < 3
+      SELECT id, model_started, (automation_id IS NOT NULL OR mcp_key_id IS NOT NULL OR slack_task) AND NOT cancel_requested AND ready_attempts < 3
         AND NOT model_started AS retry_setup FROM orphaned
     ), recovered AS (
     UPDATE runs SET status=CASE WHEN o.retry_setup THEN 'queued' WHEN cancel_requested AND NOT o.model_started
@@ -269,7 +269,7 @@ try {
           SELECT claimed.id, claimed.agent_id, claimed.prompt, COALESCE(claimed.provider, agents.provider) AS provider,
             COALESCE(claimed.model, agents.model) AS model,
             COALESCE(claimed.browser_profile, agents.browser_profile) AS browser_profile, agents.instructions,
-            claimed.automation_id, claimed.ready_attempts, agents.browser_profile AS current_profile, agents.resolution,
+            claimed.automation_id, claimed.mcp_key_id, claimed.ready_attempts, agents.browser_profile AS current_profile, agents.resolution,
             e.binding_id AS slack_binding,e.thread_ts AS slack_thread
           FROM claimed JOIN agents ON agents.id = claimed.agent_id
           LEFT JOIN slack_events e ON e.run_id=claimed.id

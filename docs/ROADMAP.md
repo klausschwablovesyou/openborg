@@ -59,18 +59,14 @@ The first vertical slice is available through Docker Compose. The checklist belo
 
 ## Optional MCP access for OpenBorg agents
 
-Add an optional OpenBorg MCP server so a local assistant or another authorized MCP client can delegate work to the owner's cloud agents. Keep it off by default and use the same run, lifecycle, and approval rules as the web workspace. This complements the existing MCP client, which lets OpenBorg agents call tools on external servers.
+Owners can issue a revocable Streamable HTTP key for one agent, selected agents, or all agents, including future agents. A key can list its agents and read their recent conversations. Additional permissions enable chat, rename, and cancellation of conversation runs. Tasks continue after disconnect, and retried submissions reuse the original run. The web workspace remains the place for manual takeover and credential management. [MCP setup](DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
 
-| Capability | First tools |
-| --- | --- |
-| Find and monitor | List granted agents, check computer and queue status, and read conversation and run history with bounded pages. Return links that open the relevant agent or run in the web workspace. |
-| Chat and delegate | Send a message or follow-up in an existing conversation, optionally select a granted browser profile, and return a run ID immediately. Fetch status, new events, and the final result by run ID so long tasks can continue after the client disconnects. |
-| Control lifecycle | Rename with an explicit rename permission. Start, stop, or restart a computer, cancel a run, and pause or resume new work for an agent. Pause holds queued work and schedules. Cancelling the active run is a separate action. |
-| Create agents | Create an agent from an owner-approved template with its own desktop, workspace, and browser profiles. Grant create separately and apply resource and rate limits. |
+- Add paginated conversation and run history with links to the corresponding web workspace.
+- Add separate grants for starting, stopping, and restarting computers and for pausing and resuming queued work and schedules.
+- Add creation from owner-approved templates with its own grant and resource limits.
+- Add OAuth for clients that need browser-based authorization. Keep bearer keys usable over a private Tailscale route.
 
-Expose a Streamable HTTP endpoint over HTTPS, with Tailscale as an optional private route. Let the owner generate a revocable key scoped to one agent, an explicit selection of agents, or all agents. Default to one agent and label all-agent access as covering future agents. Enforce separate permissions for reading and submitting tasks, renaming, and lifecycle control. Store only token digests and let the owner revoke keys immediately. Add OAuth for clients that need browser-based authorization. Enforce the token's audience and grants on every call. Give read access, run submission, and lifecycle control separate grants. Reuse OpenBorg's owner approval for sensitive actions, keep manual takeover, shell access, and credential management in the web workspace, record the initiating client in the audit log, and use idempotency keys for retried submissions. [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) · [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
-
-**Acceptance:** Connect a local MCP client, create an isolated agent from an approved template, delegate a task, disconnect, and read the result on reconnect. Verify pause, resume, and cancellation, reject cross-agent access, and confirm that repeating a submission creates one run and revoking a grant blocks the next call. Verify one-agent, selected-agent, and all-agent keys, including access to the canonical timeline only for the agents on the key.
+**Acceptance:** Create an isolated agent from a granted template, delegate a task, disconnect, and read the result on reconnect. Exercise pause, resume, and cancellation. Verify that retries create one run, cross-agent access is denied, and revoking a key blocks its next call.
 
 ## Slack workspace administration
 
@@ -78,7 +74,24 @@ Register one or more Slack workspaces in global Settings. Keep the bot token and
 
 ## One timeline per agent
 
-Use the same canonical conversation on desktop web, mobile web, the native client, scoped MCP clients, and the agent's connected Slack channel. Slack uses a canonical thread. Keep the timeline durable and ordered by server events, with explicit source attribution, reconnection cursors, and idempotent Slack deliveries. Show the channel audience before connecting it and require a separate owner decision about publishing existing history. Keep connection credentials, approval details, and diagnostic logs outside the timeline. Verify that a task started from any client appears on the others and can be continued or stopped without submitting it twice.
+Web, mobile web, and desktop use the same agent timeline. The timeline includes Slack tasks and replies, and scoped MCP clients can read recent conversation runs. Extend Slack and MCP to resume the full shared timeline across clients. Keep the timeline durable and ordered by server events, with explicit source attribution, reconnection cursors, and idempotent Slack deliveries. Show the channel audience before connecting it and require a separate owner decision about publishing existing history. Keep connection credentials, approval details, and diagnostic logs outside the timeline. Verify that a task started from any client appears on the others and can be continued or stopped without submitting it twice.
+
+## Native iOS and Android apps
+
+Build native clients for iOS and Android. Start with workspace sign-in, the shared agent timeline, live Linux desktop viewing, touch takeover, the soft keyboard, and reconnect. Verify both apps on physical devices. Add mobile notifications and voice once the core client flows are stable.
+
+## Server addresses across clients
+
+Keep every web and app client usable with an owner-supplied OpenBorg URL. Support localhost for local Docker and HTTPS for remote self-hosted servers, including private Tailscale addresses. Desktop and native mobile clients should retain a small list of recently used servers and keep sign-in state separate by origin. Later, let the same clients connect to an owner’s managed instance on `openborg.cloud`. Self-hosted sign-in and remote control must work without a managed account.
+
+## Per-agent workspace sync and backups
+
+- **Sync selected files.** Let the owner connect an existing private GitHub or Gitea repository or create one from the agent’s workspace settings. Pick files or folders explicitly, preview the first sync, and broker the narrow repository grant. Check that the destination is still private before sending files. Keep browser profiles, credentials, and raw run history outside this sync.
+- **Back up the whole agent.** Evaluate restic for encrypted, versioned snapshots to an owner-controlled S3-compatible bucket or SFTP server. Capture the agent’s persistent home and workspace together with its configuration, timeline, and automation records. Keep the snapshot key separate, re-grant vault access after restore, and verify an isolated restore on a fresh host. [restic design](https://github.com/restic/restic/blob/master/doc/design.rst)
+
+## Installation-wide disaster recovery
+
+Extend the existing database-and-volume backup with scheduled encrypted off-site copies, retention, and restore verification. Restore the global database and required agent volumes together on a fresh host. Keep the original vault key and deployment secrets separately in an owner-controlled recovery store and verify that saved passkeys still work at the original sign-in origin. Version deployment manifests and secret-free configuration templates in a private GitHub or Gitea repository.
 
 ## Transactional email
 

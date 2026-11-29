@@ -130,6 +130,14 @@ Scopes in this table use the `https://www.googleapis.com/auth/` prefix.
 
 The use of information received from Google Workspace scopes will adhere to the Google Workspace User Data and Developer Policy, including the Limited Use requirements. Keep data in authorized task results and avoid using it for training or unrelated transfers. [Google Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)
 
+## Connect an MCP client to OpenBorg
+
+In the web workspace, open **MCP keys**. Name the key and choose one agent, selected agents, or all agents. All-agent access also covers future agents. Select **Send messages**, **Rename agents**, or **Cancel runs** if the client needs those actions. All keys can read the conversation of agents they cover.
+
+Copy the key when issued. Configure your MCP client for Streamable HTTP with the displayed endpoint and an `Authorization: Bearer <key>` header. Use HTTPS or the local development URL. To revoke access, return to **MCP keys** and choose **Revoke**.
+
+A client can call `list_agents`, `read_conversation`, and the operations granted to its key. Use `read_conversation` to read the latest 20 conversation runs or look up a specific run by ID. Scheduled executions stay in the automation history. Use the same `request_id` when retrying an identical `send_message` call. The task keeps running when the client disconnects. [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
 ## Custom MCP
 
 List trusted Streamable HTTP endpoints in `OPENBORG_MCP_ENDPOINTS`, separated by commas, and apply the settings with `docker compose up -d api dispatcher`. Use the exact HTTPS URL including its path.
@@ -197,7 +205,7 @@ docker compose stop api dispatcher runtime
 bin/openborg backup /absolute/path/to/new-backup
 ```
 
-The backup holds a PostgreSQL dump and per-agent home and workspace archives with checksums. Treat these archives as private because browser profiles can contain active sessions. Keep a separate protected copy of `.env`, especially `OPENBORG_VAULT_KEY`.
+The backup holds a PostgreSQL dump and per-agent home and workspace archives with checksums. The database carries global settings and account state, including registered passkeys, agents, conversations, schedules, and encrypted vault records. Keep deployment manifests and secret-free configuration templates in version control to reproduce the host setup. Treat these archives as private because browser profiles can contain active sessions. Keep a separate protected copy of `.env`, especially `OPENBORG_VAULT_KEY`. For an off-site copy today, back up the completed directory with an encrypted tool such as restic. Verify that the remote copy can be restored using its separate backup key. [restic](https://github.com/restic/restic/blob/master/README.md)
 
 On a fresh host, configure the original vault key and database credentials in the new `.env`. Start only PostgreSQL and wait for it to be healthy, then restore.
 

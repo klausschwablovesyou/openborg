@@ -6,6 +6,7 @@ import {
 } from '@simplewebauthn/browser'
 import './style.css'
 import { Billing } from './billing.tsx'
+import { McpKeys } from './mcp-keys.tsx'
 import { SlackFileShare } from './slack-file-share.tsx'
 import { StateExport } from './state-export.tsx'
 import { SlackWorkspaces } from './slack-workspaces.tsx'
@@ -26,6 +27,7 @@ const approvalStatus: Record<string, string> = {
   failed: 'Could not send', uncertain: 'Delivery unconfirmed',
 }
 type Run = {
+  mcp_source?: string | null
   rename_proposal: { name: string; original: string; status: string } | null
   slack_user?: string | null; slack_reply?: string | null
   review_reason: 'slack_message' | 'slack_notification' | 'sheet_write' | 'interrupted' | null; reviewed_at: string | null
@@ -511,7 +513,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
         <div className="history" aria-live="polite" ref={historyPane}>
           {!runs.length && <div className="conversation-empty"><span className="prompt-glyph">&gt;_</span><h3>Give {agent.name} a task</h3><p>Ask your agent to research a page, use its desktop, or save a file to the workspace.</p></div>}
           {runs.map(run => <article className="run" key={run.id}>
-            <div className="message user"><span>{run.slack_user ? 'Slack · ' + run.slack_user : 'You'}</span><p>{run.prompt}</p></div>
+            <div className="message user"><span>{run.slack_user ? 'Slack · ' + run.slack_user : run.mcp_source ? 'MCP · ' + run.mcp_source : 'You'}</span><p>{run.prompt}</p></div>
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
               <p>{run.output || (activeRun(run) ? 'Working…' : '')}</p>{run.error && <p className="error">{run.error}</p>}
@@ -585,6 +587,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
 
 function App() {
   const [agents, setAgents] = useState<Agent[]>()
+  const [mcpKeys, setMcpKeys] = useState(false)
   const [exportSettings, setExportSettings] = useState(false)
   const [slackWorkspaces, setSlackWorkspaces] = useState(false)
   const [manageKeys, setManageKeys] = useState(false)
@@ -654,6 +657,7 @@ function App() {
       <button onClick={() => setBilling(true)}>Profile</button>
       <button onClick={() => setSlackWorkspaces(true)}>Settings</button>
       <button onClick={() => setExportSettings(true)}>Export settings</button>
+      <button onClick={() => setMcpKeys(true)}>MCP keys</button>
       {browserSupportsWebAuthn() && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
       <button onClick={() => setDownloads(true)}>Desktop app</button>
       <button className="signout" onClick={async () => {
@@ -668,6 +672,7 @@ function App() {
       <button className="primary" onClick={() => setCreate(true)}>Create agent</button>
     </div>}
     {automations && <Automations agents={agents} close={() => setAutomations(false)} request={api} />}
+    {mcpKeys && <McpKeys agents={agents} close={() => setMcpKeys(false)} request={api} />}
     {exportSettings && <StateExport close={() => setExportSettings(false)} />}
     {slackWorkspaces && <SlackWorkspaces close={() => setSlackWorkspaces(false)} request={api} />}
     {vault && <Vault close={() => { setVault(false); setGoogleResult(undefined) }} agents={agents} request={api} googleResult={googleResult} />}
