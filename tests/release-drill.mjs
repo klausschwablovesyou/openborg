@@ -1,32 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { setTimeout as sleep } from 'node:timers/promises'
+import { ownerClient, waitFor } from './owner-client.mjs'
 
 const [mode, statePath] = process.argv.slice(2)
 assert.ok(['seed', 'verify'].includes(mode) && statePath)
 const origin = 'http://localhost:4080'
-let cookie
-async function request(path, body, status = 200) {
-  const response = await fetch(origin + path, {
-    method: body ? 'POST' : 'GET',
-    headers: { origin, ...(cookie && { cookie }), ...(body && { 'content-type': 'application/json' }) },
-    body: body && JSON.stringify(body), signal: AbortSignal.timeout(35000),
-  })
-  if (response.headers.has('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0]
-  assert.equal(response.status, status, await response.clone().text())
-  return response.json()
-}
-async function waitFor(check, label) {
-  const deadline = Date.now() + 90000
-  while (Date.now() < deadline) {
-    const result = await check()
-    if (result) return result
-    await sleep(600)
-  }
-  throw new Error('Timed out waiting for ' + label)
-}
-
-await request('/api/login', { password: process.env.OPENBORG_PASSWORD })
+const { login, request } = ownerClient(origin)
+await login()
 const state = mode === 'seed'
   ? { agent: (await request('/api/agents', { name: 'Upgrade rehearsal' }, 201)).id }
   : JSON.parse(readFileSync(statePath, 'utf8'))

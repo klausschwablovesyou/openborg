@@ -1,32 +1,12 @@
 import assert from 'node:assert/strict'
-import { setTimeout as sleep } from 'node:timers/promises'
+import { ownerClient, waitFor } from './owner-client.mjs'
 
 const [agent, expected] = process.argv.slice(2)
 assert.match(agent, /^[0-9a-f-]{36}$/)
 assert.match(expected, /^Browser profile [0-9a-f-]{36}$/)
 const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
-let cookie
-async function request(path, body, status = 200) {
-  const response = await fetch(origin + path, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: { origin, ...(cookie ? { cookie } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(35000),
-  })
-  if (response.headers.has('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0]
-  assert.equal(response.status, status, await response.clone().text())
-  return response.json()
-}
-async function waitFor(check, label) {
-  const timeout = Date.now() + 90000
-  while (Date.now() < timeout) {
-    const result = await check()
-    if (result) return result
-    await sleep(600)
-  }
-  throw new Error('Timed out waiting for ' + label)
-}
-
-await request('/api/login', { password: process.env.OPENBORG_PASSWORD })
+const { login, request } = ownerClient(origin)
+await login()
 const { credentials } = await request('/api/vault')
 const sheet = credentials.find(record => record.name === 'Scheduled report spreadsheet')
 assert.ok(sheet)

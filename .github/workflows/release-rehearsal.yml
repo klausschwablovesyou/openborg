@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/release-rehearsal.yml', 'tests/release-drill.*', 'bin/openborg', 'infrastructure/deployment/**']
+    paths: ['.github/workflows/release-rehearsal.yml', 'tests/release-drill.*', 'tests/owner-client.mjs', 'bin/openborg', 'infrastructure/deployment/**']
 
 permissions:
   contents: read

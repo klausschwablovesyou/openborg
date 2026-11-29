@@ -135,6 +135,18 @@ Point DNS at the printed IP. On the VM use `sudo cloud-init status --wait` to ch
 
 For an existing Ubuntu or Linux server, use the Compose steps in the [README](../README.md#deploy-on-your-server). For a dry run, add `--dry-run` to print the first-boot script without contacting the provider.
 
+## Live release checks
+
+On a disposable installation, configure Claude and OpenAI, then run the live check with the installation’s private configuration:
+
+```sh
+node --env-file=.env tests/live-release.mjs --disposable-installation
+```
+
+The check starts two agents, sends each to Example Domain, verifies independent workspace files, and inspects provider usage. It stops the test agents at the end and leaves their histories for inspection. For a live external-vault check, set `OPENBORG_LIVE_DOPPLER_CREDENTIAL` and `OPENBORG_LIVE_OPENBAO_CREDENTIAL` to the UUIDs of existing test vault credentials with those sources. Choose connectors that support **Test connection**.
+
+Use a dedicated Google test spreadsheet and Slack test channel to verify a scheduled report. Give the agent only the exact sheet range and channel grants, schedule a one-time read and update, and check each preview before choosing **Allow once**. Verify one result in Sheets, one message in Slack, and one completed occurrence in OpenBorg.
+
 ## Back up and restore
 
 Stop agent computers in the app and stop the API, dispatcher, and runtime services. Keep the database up.
