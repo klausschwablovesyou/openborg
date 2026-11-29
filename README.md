@@ -1,5 +1,7 @@
 # OpenBorg
 
+<img src="apps/web/public/brand/port-mascot.png" alt="Port, the teal OpenBorg octopus in an astronaut helmet" width="190" />
+
 **Your agents. Their computers. Your infrastructure.**
 
 OpenBorg is a self-hosted AI workforce platform in design. Each agent will have its own persistent Linux desktop, Chromium profile, terminal, and workspace. You will be able to give agents work, watch their desktops, take control when needed, and return later to see what ran while you were away.
