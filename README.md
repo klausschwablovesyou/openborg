@@ -1,18 +1,41 @@
-# OpenBorg
+<p align="center">
+  <img src="apps/web/public/brand/port-mascot.png" alt="Port, the OpenBorg octopus in an astronaut helmet" width="140" />
+</p>
 
-<img src="apps/web/public/brand/port-mascot.png" alt="Port, the teal OpenBorg octopus in an astronaut helmet" width="190" />
+<h1 align="center">OpenBorg</h1>
 
-**Your agents. Their computers. Your infrastructure.**
+<p align="center"><strong>Your agents. Their computers. Your infrastructure.</strong></p>
+<p align="center">An open-source, self-hosted alternative to Grokbot. Give Claude a real Linux computer, watch it work, and take over whenever you need to.</p>
 
-OpenBorg is a self-hosted AI workforce platform in design. Each agent will have its own persistent Linux desktop, Chromium profile, terminal, and workspace. You will be able to give agents work, watch their desktops, take control when needed, and return later to see what ran while you were away.
+<p align="center">
+  <a href="https://github.com/ktamas77/openborg/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ktamas77/openborg/actions/workflows/ci.yml/badge.svg" /></a>
+  <a href="LICENSE">MIT license</a> · <a href="#quick-start">Quick start</a> · <a href="#deploy-on-your-server">Deploy</a> · <a href="#roadmap">Roadmap</a>
+</p>
 
-**Status:** First vertical slice. Create an agent, start its persistent Linux computer, watch or take over its desktop, open a terminal, and give Claude a task. Runs and conversation history live on the server.
+[![OpenBorg workspace with an agent conversation alongside its live Chromium desktop](docs/screenshots/workspace.png)](docs/screenshots/workspace.png)
 
-## Run locally
+## Give your AI a computer
 
-Use Docker Engine 28 or newer with Compose and Chromium-compatible user namespaces. Run these commands once from a fresh checkout to write private settings.
+Ask Claude to research a site and save a report. Follow along in the live desktop, take the keyboard for a sign-in, and hand it back when you’re ready. Close your browser and return later to the same conversation, browser profile, and files.
+
+- **A persistent computer for each agent.** Each agent has its own Linux desktop, Chromium profile, terminal, and workspace. Browser sessions and files survive restarts.
+- **Hands-on whenever you need it.** Switch between watch-only and private keyboard and mouse takeover. Open an interactive shell from the same workspace.
+- **Claude with real tools.** Choose a Claude model your Anthropic API account can access, including Opus for demanding work or Sonnet for everyday tasks. The agent can use bundled Playwright, desktop input, screenshots, and a bounded shell. [Claude model IDs](https://platform.claude.com/docs/en/models/overview)
+- **Host it yourself.** Run on your laptop or a Linux server with Docker Compose. Your agent computers, browser state, files, and conversation history stay on your host. Claude processes task messages and tool results through Anthropic’s API.
+
+| Live desktop takeover | Remote terminal |
+| --- | --- |
+| [![Live desktop with keyboard and mouse control enabled](docs/screenshots/remote-control.png)](docs/screenshots/remote-control.png) | [![Interactive remote terminal running Linux commands in the agent workspace](docs/screenshots/remote-terminal.png)](docs/screenshots/remote-terminal.png) |
+| Use the actual desktop for sign-ins or to pick up a task yourself. | Work in the same persistent filesystem as the agent. |
+
+## Quick start
+
+Install Docker Engine 28 or newer with Compose and Chromium-compatible user namespaces. From a new checkout, create private settings and start the stack.
 
 ```sh
+git clone https://github.com/ktamas77/openborg.git
+cd openborg
+
 (umask 077; set -C; {
   printf 'OPENBORG_PASSWORD=%s\n' "$(openssl rand -hex 18)"
   printf 'RUNTIME_OWNER_TOKEN=%s\n' "$(openssl rand -hex 32)"
@@ -20,33 +43,44 @@ Use Docker Engine 28 or newer with Compose and Chromium-compatible user namespac
   printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
   printf 'ANTHROPIC_API_KEY=\n'
 } > .env)
+
 docker compose up -d --build
 ```
 
-Open **http://localhost:4080** and use the owner password in `.env`. Add your Anthropic API key to `.env` and run `docker compose up -d dispatcher` to enable Claude. The desktop and terminal work without a provider key. After signing in with your owner password, use **Passkeys** to enroll a device for passwordless sign-in. Passkeys require localhost or HTTPS and belong to the configured hostname. Create an agent, start its computer, then try *Open example.com, tell me the page title, and save it in /workspace/report.txt.*
+1. Open **http://localhost:4080** and sign in with `OPENBORG_PASSWORD` from `.env`. Use **Passkeys** after signing in to enroll passwordless access on localhost or HTTPS.
+2. Create an agent and select **Start computer**. Try **Take over** or **Terminal**. Both work before you set up a model.
+3. Add your Anthropic API key to `.env` and run `docker compose up -d dispatcher`. Set the model ID in the agent creation dialog, or use the server default.
+4. Give the agent a task like *Open example.com, tell me the page title, and save it to /workspace/report.txt.*
 
-Every guest includes XFCE, Chromium, Git, Bash, and Playwright. Claude can drive the visible browser with Playwright, use desktop screenshots and input, and run bounded shell commands. Access to official Claude in Chrome is separate and requires Anthropic's supported browser, extension, and sign-in. [Claude in Chrome setup](https://support.claude.com/en/articles/12012173-get-started-with-claude-in-chrome)
+## Deploy on your server
 
-## Run on a Linux server
+Start with the same Compose stack. Set `OPENBORG_ORIGIN` to the HTTPS URL you’ll use to sign in, then choose an ingress option.
 
-- **Direct HTTPS.** Point your domain at the host, allow ports 80 and 443, set `OPENBORG_DOMAIN=your-domain` and `OPENBORG_ORIGIN=https://your-domain`, then run `docker compose -f docker-compose.yml -f infrastructure/deployment/compose.tls.yml up -d --build`.
-- **Cloudflare Tunnel.** Add a public hostname routed to `http://api:4080` in a managed tunnel, set `CLOUDFLARE_TUNNEL_TOKEN` and `OPENBORG_ORIGIN=https://your-hostname`, then run `docker compose -f docker-compose.yml -f infrastructure/deployment/compose.cloudflare.yml up -d --build`. Docker still runs the worker computers. [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)
-- **Tailscale.** Enable MagicDNS and HTTPS in your tailnet, set `OPENBORG_ORIGIN=https://openborg.your-tailnet.ts.net` to your node’s actual MagicDNS name, and optionally set `TAILSCALE_AUTH_KEY` for unattended enrollment. Run `docker compose -f docker-compose.yml -f infrastructure/deployment/compose.tailscale.yml up -d --build`. Without a key, follow the login URL in `docker compose -f docker-compose.yml -f infrastructure/deployment/compose.tailscale.yml logs tailscale`. The overlay uses private Serve, and the app still requires owner sign-in. [Tailscale Docker options](https://tailscale.com/docs/features/containers/docker/docker-params)
-- One-command Droplet and EC2 provisioning, native Cloudflare hosting, App Platform, and Fargate are tracked in the [roadmap](docs/ROADMAP.md).
+| Access | Setup |
+| --- | --- |
+| Direct HTTPS | Point your domain at the host, allow inbound ports 80 and 443, and set `OPENBORG_DOMAIN`. Run `docker compose -f docker-compose.yml -f infrastructure/deployment/compose.tls.yml up -d --build`. |
+| Cloudflare Tunnel | Route your tunnel’s public hostname to `http://api:4080` and set `CLOUDFLARE_TUNNEL_TOKEN`. Run `docker compose -f docker-compose.yml -f infrastructure/deployment/compose.cloudflare.yml up -d --build`. [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) |
+| Private Tailscale Serve | Enable MagicDNS and HTTPS certificates, then use the node’s `.ts.net` address as the origin. Set `TAILSCALE_AUTH_KEY` for unattended enrollment or follow the sign-in URL in the service logs. Run `docker compose -f docker-compose.yml -f infrastructure/deployment/compose.tailscale.yml up -d --build`. [Tailscale Docker setup](https://tailscale.com/docs/features/containers/docker/docker-params) |
 
-This slice is for a trusted, single owner. Guest volumes can grow, and unrestricted desktop or shell actions can have external side effects. Keep important credentials out of the worker until the vault and approval controls ship. Use desktop takeover for website password entry. A passkey on your own device is tied to the website origin and is not forwarded through the remote desktop. See [Security](docs/SECURITY.md).
+OpenBorg currently targets a trusted, single owner. The agent has broad access to its own desktop and shell. Use accounts and data you can entrust to it, and use private takeover when entering website passwords. OpenBorg’s passkeys secure app sign-in. Website passkeys on your local device stay on that device. [Security model](docs/SECURITY.md)
 
-## Checks
+## Roadmap
 
-Run `npm ci` followed by `npm run check`, `npm test`, and `npm run build`. CI also builds the Compose stack and exercises authenticated desktop streams, private takeover, terminal access, browser and shell tool execution, screenshot capture, and workspace persistence using local fixtures.
+**Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, and Claude via the Anthropic API.
 
-## Project documents
+**Planned** — OpenAI GPT and Codex models, followed by additional providers. Named browser profiles, a shared encrypted vault with Doppler support, automations, first-party connectors and custom MCP servers are also planned. The release roadmap includes desktop apps for macOS, Linux, and Windows, plus one-command Droplet and EC2 deploys. [Full roadmap](docs/ROADMAP.md)
+
+## Tests
+
+CI runs type checks, unit tests, the Compose task smoke test, and a Chromium test for passkeys, desktop takeover, and per-agent workspace isolation. The Claude smoke test uses a local provider fixture, a controlled website, and real agent computers to verify tool execution, browser-session persistence, and profile isolation.
+
+With a disposable local instance running, use `npm ci`, `npm exec -- playwright-core install chromium`, and `node --env-file=.env --test tests/browser.test.mjs` to run the browser check. It creates two demo agents.
+
+## Project docs
 
 - [Product and MVP acceptance](docs/PRODUCT.md)
-- [Architecture proposal and deployment options](docs/ARCHITECTURE.md)
-- [Implementation roadmap](docs/ROADMAP.md)
-- [Security model](docs/SECURITY.md)
-- [Changelog](CHANGELOG.md)
+- [Architecture and deployment options](docs/ARCHITECTURE.md)
 - [Open-source project research](docs/research/EXISTING_PROJECTS.md)
+- [Changelog](CHANGELOG.md)
 
 OpenBorg is licensed under the [MIT License](LICENSE).

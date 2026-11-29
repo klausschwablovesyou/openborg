@@ -67,18 +67,37 @@ await assert.rejects(websocket(sockets + '/watch', 'RFB 003.'), /403/)
 await websocket(sockets + '/control?lease=' + owner.key, 'RFB 003.')
 await websocket(sockets + '/terminal?lease=' + owner.key, 'terminal-ok', "printf 'terminal-%s\n' ok\r")
 await call(base + '/release', { key: owner.key }, { status: 204 })
-const run = await call(base + '/runs', { prompt: 'Read openborg.test and save a report.' }, { status: 201 })
-const result = await until(async () => {
-  const current = (await call(base + '/runs')).find(entry => entry.id === run.id)
-  return current && !['running','queued'].includes(current.status) && current
-}, 'run completion', 120000)
-assert.equal(result.status, 'completed', JSON.stringify(result))
+async function runPrompt(agentPath, prompt) {
+  const run = await call(agentPath + '/runs', { prompt }, { status: 201 })
+  const result = await until(async () => {
+    const current = (await call(agentPath + '/runs')).find(entry => entry.id === run.id)
+    return current && !['running', 'queued'].includes(current.status) && current
+  }, 'run completion', 120000)
+  assert.equal(result.status, 'completed', JSON.stringify(result))
+  return result
+}
+
+const result = await runPrompt(base, 'Read openborg.test and save a report.')
 assert.match(result.output, /OpenBorg Fixture saved/)
 assert.deepEqual(result.activity, ['web', 'shell', 'screenshot'])
+const profilePrompt = 'Report the browser profile ID.'
+const profile = (await runPrompt(base, profilePrompt)).output
+assert.match(profile, /^Browser profile [0-9a-f-]{36}$/)
 await call(base + '/computer', { action: 'restart' })
 await until(async () => (await call(base + '/computer')).status === 'running', 'computer restart')
 const nextOwner = await call(base + '/takeover', {})
 await websocket(sockets + '/terminal?lease=' + nextOwner.key, 'OpenBorg Fixture', 'cat /workspace/report.txt\r')
 await call(base + '/release', { key: nextOwner.key }, { status: 204 })
+assert.equal((await runPrompt(base, profilePrompt)).output, profile, 'Restart should preserve the Chromium session')
+
+const second = await call('/api/agents', { name: 'Profile isolation smoke ' + Date.now() }, { status: 201 })
+const secondPath = '/api/agents/' + second.id
+await call(secondPath + '/computer', { action: 'start' })
+await until(async () => (await call(secondPath + '/computer')).status === 'running', 'second computer readiness', 75000)
+const secondProfile = (await runPrompt(secondPath, profilePrompt)).output
+assert.match(secondProfile, /^Browser profile [0-9a-f-]{36}$/)
+assert.notEqual(secondProfile, profile, 'Two agents must not share a Chromium session')
+
+await call(secondPath + '/computer', { action: 'stop' })
 await call(base + '/computer', { action: 'stop' })
-console.log('Passed authenticated VNC, private takeover, terminal, run, and workspace restart checks')
+console.log('Passed authenticated VNC, private takeover, terminal, tool execution, and isolated browser and workspace persistence checks')

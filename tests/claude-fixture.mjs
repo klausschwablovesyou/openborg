@@ -9,10 +9,16 @@ createServer(async (request, response) => {
   for await (const chunk of request) chunks.push(chunk)
   const { messages, model } = JSON.parse(Buffer.concat(chunks).toString())
   const last = messages.at(-1).content
-  const priorAssistantTurns = messages.filter(message => message.role === 'assistant').length
+  const promptIndex = messages.findLastIndex(message => message.role === 'user' && typeof message.content === 'string')
+  const priorAssistantTurns = messages.slice(promptIndex + 1).filter(message => message.role === 'assistant').length
+  const profileCheck = messages[promptIndex]?.content === 'Report the browser profile ID.'
   let block
   if (!priorAssistantTurns) {
     block = call('toolu_web', 'web', { url: 'http://openborg.test/' })
+  } else if (profileCheck) {
+    const marker = /Browser profile [0-9a-f-]{36}/.exec(last[0].content[0].text)?.[0]
+    if (!marker) return response.writeHead(422).end()
+    block = { type: 'text', text: marker }
   } else if (priorAssistantTurns === 1) {
     const text = last[0].content[0].text
     if (!text.includes('OpenBorg Fixture')) return response.writeHead(422).end()

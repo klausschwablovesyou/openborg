@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added real workspace, desktop takeover, and terminal screenshots to the README.
+- Added Chromium end-to-end coverage for passkey sign-in and replay rejection, live desktop takeover, terminal commands, and workspace isolation in CI. The Compose smoke test now verifies Chromium session persistence and isolation.
+
 - Added the first Docker Compose slice with single-owner password and WebAuthn passkey sign-in, persistent agent computers, live desktop viewing and takeover, and a web terminal.
 - Added Anthropic Messages API conversations and bundled Playwright browser controls, desktop input, and bounded guest shell execution.
 - Added Port as the OpenBorg mascot and application mark.
