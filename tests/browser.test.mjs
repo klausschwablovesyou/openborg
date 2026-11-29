@@ -278,7 +278,14 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await phone.getByRole('navigation', { name: 'Agents' }).getByRole('button', { name: new RegExp(first) }).tap()
   const computer = phone.getByRole('region', { name: 'Agent computer' })
   const conversation = phone.getByRole('region', { name: 'Conversation' })
-  assert.ok((await computer.boundingBox()).y < (await conversation.boundingBox()).y, 'The computer should come first on phones')
+  await conversation.getByText('Google Sheets confirmed the update.', { exact: true }).waitFor()
+  const layout = await phone.evaluate(() => ({
+    desktop: document.querySelector('.desktop').getBoundingClientRect().top,
+    conversation: document.querySelector('.conversation').getBoundingClientRect().top,
+    scroll: window.scrollY,
+  }))
+  assert.ok(layout.desktop < layout.conversation, 'The computer should come first on phones')
+  assert.equal(layout.scroll, 0, 'Loading conversation history should keep the phone workspace at the top')
   await phone.getByRole('button', { name: 'Start computer' }).tap()
   await computer.getByRole('button', { name: 'Take over', exact: true }).tap({ timeout: 60000 })
   await phone.getByLabel('Controllable Linux desktop').locator('canvas').waitFor()

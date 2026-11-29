@@ -2,6 +2,10 @@
 
 OpenBorg runs the same Compose stack on local Docker and Ubuntu 24.04 VMs. The VM command launches the machine and supplies a first-boot script that installs Docker Engine, fetches the exact published Git commit, and starts OpenBorg with Caddy.
 
+## Install locally
+
+Run `bin/openborg install` from a checkout with Docker and Compose. It creates a private `.env` on first run and waits for the stack to become healthy. Running it again uses your existing configuration. For a plain Docker installation, open `http://localhost:4080` and read the owner password from `.env`.
+
 ## Desktop app
 
 In the web workspace, open **Desktop app** to find the latest published set of installers and its `SHA256SUMS`. Choose the `.dmg` for Apple Silicon or Intel Macs, the amd64 `.deb` for Debian or Ubuntu, or the x64 Windows `.exe`. The macOS preview is ad-hoc signed and the Windows preview is unsigned, so installation may require an operating-system approval. [GitHub Releases](https://github.com/ktamas77/openborg/releases)
@@ -142,7 +146,7 @@ bin/openborg restore /absolute/path/to/backup
 docker compose up -d --build
 ```
 
-Restore validates checksums before writing and requires an empty application database and absent agent volumes. Set the intended HTTPS origin and use the relevant ingress Compose overlay when restarting a server deployment. The Linux CI job exercises this flow on a disposable stack.
+Restore validates checksums before writing and requires an empty application database and absent agent volumes. Set the intended HTTPS origin and use the relevant ingress Compose overlay when restarting a server deployment. The Linux CI job exercises this flow on a disposable stack and starts the restored agent to verify an existing Chromium session, workspace file, and an encrypted vault credential.
 
 ## Upgrade a VM
 

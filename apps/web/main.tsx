@@ -290,7 +290,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     ? running?.sheet_approval?.status === 'pending' ? 'sheets' : running?.approval?.status === 'pending' ? 'slack' : undefined
     : undefined
   const base = '/agents/' + agent.id
-  const bottom = useRef<HTMLDivElement>(null)
+  const historyPane = useRef<HTMLDivElement>(null)
   const previousCount = useRef(0)
   useEffect(() => {
     let stopped = false
@@ -323,7 +323,8 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     }
   }, [base, lease])
   useEffect(() => {
-    if (runs.length > previousCount.current || waitingApproval) bottom.current?.scrollIntoView({ block: 'nearest' })
+    const pane = historyPane.current
+    if (pane && (runs.length > previousCount.current || waitingApproval)) pane.scrollTop = pane.scrollHeight
     previousCount.current = runs.length
   }, [runs.length, waitingApproval])
 
@@ -411,7 +412,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
           {running && <span className="chip">{running.cancel_requested ? 'Cancelling…' : waitingApproval ? 'Approval needed' : running.status}</span>}
           {!halted && <button disabled={pending === 'halt'} onClick={() => emergency('halt')}>Emergency stop</button>}
         </div>
-        <div className="history" aria-live="polite">
+        <div className="history" aria-live="polite" ref={historyPane}>
           {!runs.length && <div className="conversation-empty"><span className="prompt-glyph">&gt;_</span><h3>Give {agent.name} a task</h3><p>Ask your agent to research a page, use its desktop, or save a file to the workspace.</p></div>}
           {runs.map(run => <article className="run" key={run.id}>
             <div className="message user"><span>You</span><p>{run.prompt}</p></div>
@@ -437,7 +438,6 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
               {run.reviewed_at && <small>Reviewed</small>}
             </div>
           </article>)}
-          <div ref={bottom} />
         </div>
         <form className="composer" onSubmit={submit}>
           <label className="visually-hidden" htmlFor="prompt">Message {agent.name}</label>

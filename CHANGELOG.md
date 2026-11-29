@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.24.0
+
+- Kept conversation autoscroll inside the conversation panel so phone workspaces stay on the desktop when history loads.
+- Added a one-command local Docker install with a private configuration file created on first run.
+- Extended the backup test to bring the restored agent back online and use its original browser session, workspace file, and encrypted vault credential.
+
 ## 0.23.0
 
 - Added scoped Google Sheets updates with an exact range and cell preview and a single-use owner approval.

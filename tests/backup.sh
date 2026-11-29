@@ -4,6 +4,12 @@ set -euo pipefail
 # This test rebuilds the disposable deployment on a GitHub-hosted runner.
 [[ "${GITHUB_ACTIONS:-}" == true && "${OPENBORG_TEST_RUNNER:-}" == github-hosted && -n "${RUNNER_TEMP:-}" ]] || exit 2
 docker compose stop api dispatcher runtime
+profile=$(docker compose exec -T db psql -U openborg -d openborg -tAc "
+  SELECT r.agent_id::text || '|' || r.output FROM runs r JOIN agents a ON a.id=r.agent_id
+  WHERE r.status='completed' AND r.output LIKE 'Browser profile %'
+  ORDER BY a.created_at, r.created_at DESC LIMIT 1
+")
+IFS='|' read -r restored_agent restored_profile <<< "$profile"
 before=$(docker compose exec -T db psql -U openborg -d openborg -tAc 'SELECT count(*) FROM runs')
 backup="$RUNNER_TEMP/openborg-backup"
 bin/openborg backup "$backup"
@@ -25,3 +31,5 @@ for file in "$backup"/openborg-workspace-*.tar.gz; do
   fi
 done
 [[ "$found" == true ]]
+docker compose -f docker-compose.yml -f tests/compose.yml up -d --wait api dispatcher
+node --env-file=.env tests/restored-install.mjs "$restored_agent" "$restored_profile"

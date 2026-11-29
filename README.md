@@ -42,26 +42,13 @@ Use OpenBorg in your browser or install the desktop preview for macOS, Linux, or
 
 ## Quick start
 
-Install Docker Engine 28 or newer with Compose and Chromium-compatible user namespaces. From a new checkout, create private settings and start the stack.
+Install Docker Engine 28 or newer with Compose and Chromium-compatible user namespaces. From a new checkout, run the local installer to generate private settings and start the stack.
 
 ```sh
 git clone https://github.com/ktamas77/openborg.git
 cd openborg
 
-(umask 077; set -C; {
-  printf 'OPENBORG_PASSWORD=%s\n' "$(openssl rand -hex 18)"
-  printf 'RUNTIME_OWNER_TOKEN=%s\n' "$(openssl rand -hex 32)"
-  printf 'RUNTIME_RUN_TOKEN=%s\n' "$(openssl rand -hex 32)"
-  printf 'OPENBORG_VAULT_KEY=%s\n' "$(openssl rand -hex 32)"
-  printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
-  printf 'ANTHROPIC_API_KEY=\n'
-  printf 'OPENAI_API_KEY=\n'
-  printf 'OPENROUTER_API_KEY=\n'
-  printf 'XAI_API_KEY=\n'
-  printf 'GEMINI_API_KEY=\n'
-} > .env)
-
-docker compose up -d --build
+bin/openborg install
 ```
 
 1. Open **http://localhost:4080** and sign in with `OPENBORG_PASSWORD` from `.env`. Use **Passkeys** after signing in to enroll passwordless access on localhost or HTTPS.

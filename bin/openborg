@@ -9,12 +9,27 @@ need() { command -v "$1" >/dev/null || fail "Install $1 first."; }
 usage() {
   cat <<'TEXT'
 Usage
+  bin/openborg install
   bin/openborg deploy droplet example.com [--dry-run]
   bin/openborg deploy ec2 example.com [--dry-run]
   bin/openborg backup DIRECTORY
   bin/openborg restore DIRECTORY
   sudo bin/openborg set-quota AGENT_ID PROJECT_ID GIB
 TEXT
+}
+
+install_local() {
+  [[ $# == 0 ]] || fail 'Run bin/openborg install from your checkout.'
+  need docker
+  docker compose version >/dev/null
+  if [[ ! -f .env ]]; then
+    need openssl
+    # shellcheck source=infrastructure/deployment/local-env.sh
+    . "$repo/infrastructure/deployment/local-env.sh"
+    initialize_local_env
+  fi
+  docker compose up --build -d --wait
+  printf '%s\n' 'Open http://localhost:4080 on a default installation.' 'The owner password and provider settings are in .env.'
 }
 
 deploy() {
@@ -189,6 +204,7 @@ restore() {
 }
 
 case ${1:-} in
+  install) shift; install_local "$@" ;;
   deploy) shift; deploy "$@" ;;
   backup) shift; backup "$@" ;;
   restore) shift; restore "$@" ;;
