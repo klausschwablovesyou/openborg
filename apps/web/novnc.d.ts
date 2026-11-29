@@ -3,6 +3,7 @@ declare module '@novnc/novnc' {
     constructor(target: HTMLElement, url: string)
     scaleViewport: boolean
     viewOnly: boolean
+    sendKey(keysym: number, code?: string, down?: boolean): void
     disconnect(): void
   }
 }

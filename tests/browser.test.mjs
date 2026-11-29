@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core'
 const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
 const ownerPassword = process.env.OPENBORG_PASSWORD
 
-test('the owner can sign in with a passkey and operate two isolated agent computers', { timeout: 180000 }, async t => {
+test('the owner can use passkeys, isolated computers, and desktop takeover from a phone', { timeout: 180000 }, async t => {
   assert.ok(ownerPassword, 'Set OPENBORG_PASSWORD to run the browser test')
   const browser = await chromium.launch()
   t.after(() => browser.close())
@@ -106,4 +106,35 @@ test('the owner can sign in with a passkey and operate two isolated agent comput
   await terminal('cat /workspace/isolation-check.txt', 'this belongs to agent A')
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
   await page.getByText('Computer is offline').waitFor()
+
+  const mobile = await browser.newContext({
+    viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
+    storageState: await context.storageState(),
+  })
+  const phone = await mobile.newPage()
+  await phone.goto(origin)
+  await phone.getByRole('navigation', { name: 'Agents' }).getByRole('button', { name: new RegExp(first) }).tap()
+  const computer = phone.getByRole('region', { name: 'Agent computer' })
+  const conversation = phone.getByRole('region', { name: 'Conversation' })
+  assert.ok((await computer.boundingBox()).y < (await conversation.boundingBox()).y, 'The computer should come first on phones')
+  await phone.getByRole('button', { name: 'Start computer' }).tap()
+  await computer.getByRole('button', { name: 'Take over', exact: true }).tap({ timeout: 60000 })
+  await phone.getByLabel('Controllable Linux desktop').locator('canvas').waitFor()
+  await computer.getByRole('button', { name: 'Expand desktop' }).tap()
+  await computer.getByRole('button', { name: 'Exit expanded view' }).waitFor()
+  await computer.getByRole('button', { name: 'Address bar' }).tap()
+  await phone.getByRole('textbox', { name: 'Remote keyboard' }).fill('http://openborg.test/')
+  await computer.getByRole('button', { name: 'Send text' }).tap()
+  await computer.getByRole('button', { name: 'Enter', exact: true }).tap()
+  await computer.getByRole('button', { name: 'Terminal', exact: true }).tap()
+  const mobileTerminal = phone.getByLabel('Agent terminal')
+  await mobileTerminal.getByText(/borgdesk@/).first().waitFor()
+  await phone.keyboard.type("printf '{}' | socat - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down")
+  await phone.keyboard.press('Enter')
+  await mobileTerminal.getByText(/"title":"OpenBorg Fixture"/).waitFor()
+  await computer.getByRole('button', { name: 'Release control' }).tap()
+  await computer.getByRole('button', { name: 'Exit expanded view' }).tap()
+  await phone.getByRole('button', { name: 'Stop', exact: true }).tap()
+  await phone.getByText('Computer is offline').waitFor()
+  await mobile.close()
 })

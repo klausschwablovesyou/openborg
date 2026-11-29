@@ -12,7 +12,7 @@ import { Billing } from './billing.tsx'
 
 type Provider = 'anthropic' | 'openai'
 type Agent = { id: string; name: string; provider: Provider; model: string; resolution: string }
-type Run = { id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean }
+type Run = { id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
 type Computer = { status: 'stopped' | 'starting' | 'running'; ownerControl: boolean }
 type Lease = { key: string; until: number }
 type Passkey = { id: string; label: string }
@@ -39,28 +39,70 @@ function Desktop({ agent, lease }: { agent: Agent; lease?: Lease }) {
   const screen = useRef<HTMLDivElement>(null)
   const [connection, setConnection] = useState('Connecting…')
   const [attempt, retry] = useState(0)
+  const [remoteText, setRemoteText] = useState('')
+  const client = useRef<RFB | null>(null)
   useEffect(() => {
     if (!screen.current) return
     const rfb = new RFB(screen.current, wsUrl(agent, lease ? 'control' : 'watch', lease))
     rfb.viewOnly = !lease
     rfb.scaleViewport = true
-    const connected = () => setConnection('')
-    const closed = () => setConnection('Desktop disconnected')
+    const connected = () => {
+      client.current = rfb
+      setConnection('')
+    }
+    const closed = () => {
+      client.current = null
+      setConnection('Desktop disconnected')
+    }
     rfb.addEventListener('connect', connected)
     rfb.addEventListener('disconnect', closed)
     return () => {
+      client.current = null
       rfb.removeEventListener('connect', connected)
       rfb.removeEventListener('disconnect', closed)
       rfb.disconnect()
     }
   }, [agent.id, lease, attempt])
-  return <div className="screen">
-    <div className="rfb" ref={screen} aria-label={lease ? 'Controllable Linux desktop' : 'Read-only Linux desktop'} />
+  function sendText(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!client.current) return
+    for (const character of remoteText) {
+      const point = character.codePointAt(0)!
+      client.current.sendKey(point <= 0xff ? point : 0x01000000 | point)
+    }
+    setRemoteText('')
+  }
+
+  return <>
+    <div className="screen">
+      <div className="rfb" ref={screen} aria-label={lease ? 'Controllable Linux desktop' : 'Read-only Linux desktop'} />
     {connection && <div className="screen-message">
       <span>{connection}</span>
       {connection === 'Desktop disconnected' && <button onClick={() => { setConnection('Connecting…'); retry(n => n + 1) }}>Reconnect</button>}
     </div>}
-  </div>
+    </div>
+    {lease && <div className="touch-controls mobile-only">
+      <form onSubmit={sendText}>
+        <label className="visually-hidden" htmlFor={'remote-text-' + agent.id}>Remote keyboard</label>
+        <input id={'remote-text-' + agent.id} placeholder="Type on remote desktop" aria-label="Remote keyboard"
+          autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false}
+          value={remoteText} maxLength={1024} onChange={event => setRemoteText(event.target.value)} />
+        <button disabled={!!connection || !remoteText}>Send text</button>
+      </form>
+      <div className="touch-keys" aria-label="Remote desktop keys">
+        <button disabled={!!connection} onClick={() => {
+          const remote = client.current
+          remote?.sendKey(0xffe3, 'ControlLeft', true)
+          remote?.sendKey(0x6c, 'KeyL')
+          remote?.sendKey(0xffe3, 'ControlLeft', false)
+        }}>Address bar</button>
+        <button disabled={!!connection} onClick={() => client.current?.sendKey(0xff09, 'Tab')}>Tab</button>
+        <button disabled={!!connection} onClick={() => client.current?.sendKey(0xff0d, 'Enter')}>Enter</button>
+        <button disabled={!!connection} onClick={() => client.current?.sendKey(0xff1b, 'Escape')}>Esc</button>
+        <button disabled={!!connection} onClick={() => client.current?.sendKey(0xff08, 'Backspace')}>Backspace</button>
+      </div>
+    </div>}
+  </>
 }
 
 function Shell({ agent, lease }: { agent: Agent; lease: Lease }) {
@@ -135,7 +177,7 @@ function ModelFields({ agent }: { agent?: Agent }) {
   const [provider, setProvider] = useState<Provider>(agent?.provider ?? 'anthropic')
   const [model, setModel] = useState(agent?.model ?? '')
   return <>
-    <label>Provider<select name="provider" value={provider} onChange={event => {
+    <label>Provider<select name="provider" aria-label="Provider" value={provider} onChange={event => {
       setProvider(event.target.value as Provider)
       setModel('')
     }}><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option></select></label>
@@ -169,6 +211,50 @@ function EditModel({ agent, close, saved }: { agent: Agent; close: () => void; s
   </dialog>
 }
 
+function BrowserProfiles({ agent, canSwitch, close }: { agent: Agent; canSwitch: boolean; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [list, setList] = useState<{ active: string; profiles: { id: string; name: string }[] }>()
+  const [name, setName] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const path = '/agents/' + agent.id
+  const refresh = async () => setList(await api<typeof list>(path + '/profiles'))
+  useEffect(() => {
+    dialog.current?.showModal()
+    refresh().catch(failure => setError(failure.message))
+  }, [path])
+  async function update(action: () => Promise<void>) {
+    setBusy(true)
+    setError('')
+    try { await action(); await refresh() }
+    catch (failure) { setError((failure as Error).message) }
+    finally { setBusy(false) }
+  }
+  return <dialog ref={dialog} onCancel={close} aria-labelledby="profiles-title">
+    <div className="create-form">
+      <h2 id="profiles-title">Browser profiles</h2>
+      <p>{canSwitch ? 'Select which profile to open the next time this computer starts.' : 'Stop the computer before switching profiles.'}</p>
+      {list ? list.profiles.map(profile => <div key={profile.id} className="key-row">
+        <span>{profile.name}</span>
+        {profile.id === list.active ? <span className="chip">Selected</span> :
+          <button disabled={!canSwitch || busy} onClick={() => update(async () => { await api(path + '/profile', { profile: profile.id }) })} aria-label={'Use profile ' + profile.name}>Use profile</button>}
+      </div>) : <p role="status">Loading profiles…</p>}
+      <form className="profile-form" onSubmit={event => {
+        event.preventDefault()
+        void update(async () => {
+          await api(path + '/profiles', { name })
+          setName('')
+        })
+      }}>
+        <label>New profile name<input value={name} placeholder="Work" onChange={event => setName(event.target.value)} required maxLength={40} /></label>
+        <button type="submit" disabled={busy || !name.trim()}>Add profile</button>
+      </form>
+      {error && <p role="alert" className="error">{error}</p>}
+      <div className="actions"><button onClick={close}>Close</button></div>
+    </div>
+  </dialog>
+}
+
 function CreateAgent({ close, create }: { close: () => void; create: (agent: Agent) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [error, setError] = useState('')
@@ -199,6 +285,8 @@ function CreateAgent({ close, create }: { close: () => void; create: (agent: Age
 
 function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent) => void }) {
   const [editingModel, setEditingModel] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const [profiles, setProfiles] = useState(false)
   const [computer, setComputer] = useState<Computer>({ status: 'stopped', ownerControl: false })
   const [runs, setRuns] = useState<Run[]>([])
   const [prompt, setPrompt] = useState('')
@@ -289,6 +377,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
           : <><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('restart')}>Restart</button><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('stop')}>Stop</button></>}
       </div>
     </header>
+    {profiles && <BrowserProfiles agent={agent} canSwitch={computer.status === 'stopped' && !running} close={() => setProfiles(false)} />}
     {editingModel && <EditModel agent={agent} close={() => setEditingModel(false)} saved={updated => { onUpdate(updated); setEditingModel(false) }} />}
     {error && <div className="problem" role="alert">{error}</div>}
     <div className="panes">
@@ -298,7 +387,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
           {!runs.length && <div className="conversation-empty"><span className="prompt-glyph">&gt;_</span><h3>Give {agent.name} a task</h3><p>Ask your agent to research a page, use its desktop, or save a file to the workspace.</p></div>}
           {runs.map(run => <article className="run" key={run.id}>
             <div className="message user"><span>You</span><p>{run.prompt}</p></div>
-            <div className="message response"><span>{agent.name} <small>{run.status}</small></span>
+            <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
               <p>{run.output || (activeRun(run) ? 'Working…' : '')}</p>{run.error && <p className="error">{run.error}</p>}
             </div>
@@ -314,7 +403,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
           </div>
         </form>
       </section>
-      <section className="panel desktop" aria-label="Agent computer">
+      <section className={'panel desktop' + (expanded ? ' desktop-expanded' : '')} aria-label="Agent computer">
         <div className="panel-title desktop-title">
           <div className="tabs" aria-label="Computer panels">
             <button className={tab === 'desktop' ? 'active' : ''} onClick={() => setTab('desktop')}>Live desktop</button>
@@ -331,7 +420,10 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             <h3>{computer.ownerControl ? 'Private takeover active' : computer.status === 'starting' ? 'Starting desktop' : 'Computer is offline'}</h3>
             <p>{computer.ownerControl ? 'Another session has keyboard and mouse control.' : computer.status === 'starting' ? 'Chromium and the desktop are getting ready.' : "Start the computer to open your agent’s Linux desktop."}</p>
           </div>}
-        <div className="computer-footer"><span>{lease ? 'Keyboard and mouse enabled' : 'Watch only'}</span><span>XFCE · {agent.resolution} · Chromium</span></div>
+        <div className="computer-footer"><span>{lease ? 'Keyboard and mouse enabled' : 'Watch only'}</span><span>XFCE · {agent.resolution} · Chromium</span>
+          {!expanded && <button onClick={() => setProfiles(true)}>Browser profiles</button>}
+          {(online || expanded) && <button className="mobile-only" onClick={() => setExpanded(value => !value)}>{expanded ? 'Exit expanded view' : 'Expand desktop'}</button>}
+        </div>
       </section>
     </div>
   </div>

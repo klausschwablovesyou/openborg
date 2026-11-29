@@ -8,7 +8,7 @@ import { summarizeUsage, type Provider } from './usage.ts'
 import { db, migrate } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 
-type Run = { id: string; agent_id: string; prompt: string; provider: Provider; model: string; instructions: string }
+type Run = { id: string; agent_id: string; prompt: string; provider: Provider; browser_profile: string; model: string; instructions: string }
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
 const concurrency = 2
@@ -40,12 +40,13 @@ async function execute(run: Run) {
   try {
     const providerKey = run.provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY'
     if (!process.env[providerKey]) throw new Error('Set ' + providerKey + ' in the server environment to run this model')
-    const lease = await runtime<{ key: string }>(base + '/lease', 'POST', { mode: 'run' })
+    const lease = await runtime<{ key: string }>(base + '/lease', 'POST', { mode: 'run', profile: run.browser_profile })
     key = lease.key
     const history = await db.query<{ prompt: string; output: string }>(`
-      SELECT prompt, output FROM runs WHERE agent_id = $1 AND status = 'completed'
+      SELECT prompt, output FROM runs
+      WHERE agent_id = $1 AND status = 'completed' AND COALESCE(browser_profile, 'default') = $2
       ORDER BY created_at DESC LIMIT 8
-    `, [run.agent_id])
+    `, [run.agent_id, run.browser_profile])
     const runModel = run.provider === 'openai' ? runOpenAI : runClaude
     await runModel({
       model: run.model, instructions: run.instructions, signal,
@@ -129,7 +130,8 @@ try {
             UPDATE runs SET status = 'running' FROM next WHERE runs.id = next.id RETURNING runs.*
           )
           SELECT claimed.id, claimed.agent_id, claimed.prompt, COALESCE(claimed.provider, agents.provider) AS provider,
-            COALESCE(claimed.model, agents.model) AS model, agents.instructions
+            COALESCE(claimed.model, agents.model) AS model,
+            COALESCE(claimed.browser_profile, agents.browser_profile) AS browser_profile, agents.instructions
           FROM claimed JOIN agents ON agents.id = claimed.agent_id
         `)
         const run = next.rows[0]

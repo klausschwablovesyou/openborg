@@ -18,8 +18,8 @@
 
 Ask your agent to research a site and save a report. Follow along in the live desktop, take the keyboard for a sign-in, and hand it back when you’re ready. Close your browser and return later to the same conversation, browser profile, and files.
 
-- **A persistent computer for each agent.** Each agent has its own Linux desktop, Chromium profile, terminal, and workspace. Browser sessions and files survive restarts.
-- **Hands-on whenever you need it.** Switch between watch-only and private keyboard and mouse takeover. Open an interactive shell from the same workspace.
+- **A persistent computer for each agent.** Each agent has its own Linux desktop, Chromium profile, terminal, and workspace. Browser sessions and files survive restarts. Use named profiles to keep work and personal sessions separate within one agent.
+- **Hands-on whenever you need it.** Switch between watch-only and private keyboard and mouse takeover. Open an interactive shell from the same workspace. On phones, expand the remote desktop and use the touch keyboard.
 - **Choose the model per agent.** Use Claude Opus or Sonnet through Anthropic, or eligible GPT and Codex models through OpenAI. Both can use bundled Playwright, desktop input, screenshots, and a bounded shell. [Claude models](https://platform.claude.com/docs/en/models/overview) · [OpenAI models](https://developers.openai.com/api/docs/models)
 - **Host it yourself.** Run on your laptop or a Linux server with Docker Compose. Your agent computers, browser state, files, and conversation history stay on your host. The configured model API processes task messages and tool results.
 
@@ -71,11 +71,11 @@ OpenBorg currently targets a trusted, single owner. The agent has broad access t
 
 **Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude and OpenAI, and the per-agent and total usage meter.
 
-**Planned** — More providers, named browser profiles, a shared encrypted vault with Doppler support, automations, first-party connectors including GitHub, and custom MCP servers. The release roadmap includes desktop apps for macOS, Linux, and Windows, plus one-command Droplet and EC2 deploys. [Full roadmap](docs/ROADMAP.md)
+**Planned** — More providers, a shared encrypted vault with Doppler support, automations, first-party connectors including GitHub, and custom MCP servers. The release roadmap includes desktop apps for macOS, Linux, and Windows, plus one-command Droplet and EC2 deploys. [Full roadmap](docs/ROADMAP.md)
 
 ## Tests
 
-CI runs type checks, unit tests, the Compose task smoke test, and a Chromium test for passkeys, desktop takeover, and per-agent workspace isolation. The Compose smoke test uses local Anthropic and OpenAI fixtures and a controlled website to verify tool execution, usage accounting, browser-session persistence, and profile isolation.
+CI runs type checks, unit tests, the Compose task smoke test, and a Chromium test for passkeys, desktop takeover, phone keyboard input, and per-agent workspace isolation. The Compose smoke test uses local Anthropic and OpenAI fixtures and a controlled website to verify tool execution, usage accounting, browser-session persistence, and profile isolation.
 
 With a disposable local instance running, use `npm ci`, `npm exec -- playwright-core install chromium`, and `node --env-file=.env --test tests/browser.test.mjs` to run the browser check. It creates two demo agents.
 

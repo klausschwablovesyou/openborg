@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.3.0
+
+- Added named Chromium profiles per agent with isolated sessions, restart-safe switching, and profile-scoped model history.
+- Added a phone layout with an expanded desktop view and touch keyboard controls.
+- Added end-to-end coverage for profile switching and phone takeover input.
+
 ## 0.2.0
 
 - Added per-agent Anthropic and OpenAI model selection, including eligible GPT and Codex API models.
@@ -11,6 +17,8 @@
 - Close Chromium gracefully on agent stop and restart so pending browser-session writes can flush.
 - Added real workspace, desktop takeover, and terminal screenshots to the README.
 - Added Chromium end-to-end coverage for passkey sign-in and replay rejection, live desktop takeover, terminal commands, and workspace isolation in CI. The Compose smoke test now verifies Chromium session persistence and isolation.
+
+## 0.1.0
 
 - Added the first Docker Compose slice with single-owner password and WebAuthn passkey sign-in, persistent agent computers, live desktop viewing and takeover, and a web terminal.
 - Added Anthropic Messages API conversations and bundled Playwright browser controls, desktop input, and bounded guest shell execution.

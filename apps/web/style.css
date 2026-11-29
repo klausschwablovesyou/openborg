@@ -650,3 +650,80 @@ dialog::backdrop {
     grid-template-columns: 1fr;
   }
 }
+
+.mobile-only {
+  display: none;
+}
+
+@media (max-width: 720px), (pointer: coarse) {
+  .mobile-only {
+    display: block;
+  }
+
+  .touch-controls {
+    padding: 0.55rem 0.7rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .touch-controls form,
+  .touch-keys {
+    display: flex;
+    gap: 0.35rem;
+  }
+
+  .touch-keys {
+    margin-top: 0.35rem;
+    flex-wrap: wrap;
+  }
+
+  .touch-controls input {
+    font-size: 16px;
+  }
+
+  .touch-controls form button {
+    flex: none;
+  }
+
+  .touch-controls button,
+  .desktop button {
+    min-height: 44px;
+  }
+
+  .desktop.desktop-expanded {
+    position: fixed;
+    inset: 0;
+    z-index: 3;
+    height: 100dvh;
+    border-radius: 0;
+  }
+
+  .desktop.desktop-expanded .screen,
+  .desktop.desktop-expanded .terminal {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  .panes > .desktop {
+    order: -1;
+  }
+
+  .desktop .screen:not(.offline) {
+    min-height: clamp(270px, 46dvh, 420px);
+  }
+
+  .desktop.desktop-expanded .screen:not(.offline) {
+    min-height: 0;
+  }
+
+  .desktop .computer-footer button {
+    margin-left: auto;
+  }
+}
+
+.profile-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: .65rem;
+}

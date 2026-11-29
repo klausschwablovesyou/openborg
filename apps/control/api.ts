@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import type { PoolClient } from 'pg'
 import Fastify, { type FastifyReply } from 'fastify'
 import staticFiles from '@fastify/static'
 import { WebSocket, WebSocketServer } from 'ws'
@@ -43,11 +44,28 @@ const defaultModel = (provider: Provider) => provider === 'openai'
   ? process.env.OPENAI_MODEL || 'gpt-6.2-sol'
   : process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
 
-async function getAgent(value: string) {
+async function getAgent(value: string, client?: PoolClient) {
   const id = z.uuid().parse(value)
-  const { rows } = await db.query<{ id: string; name: string; resolution: string; provider: Provider; model: string }>('SELECT id, name, resolution, provider, model FROM agents WHERE id = $1', [id])
+  const { rows } = await (client ?? db).query<{
+    id: string; name: string; resolution: string; provider: Provider; model: string; browser_profile: string
+  }>('SELECT id, name, resolution, provider, model, browser_profile FROM agents WHERE id = $1' + (client ? ' FOR UPDATE' : ''), [id])
   if (!rows[0]) throw new RuntimeError(404, 'Agent not found')
   return rows[0]
+}
+
+async function lockAgent<T>(id: string, action: (agent: Awaited<ReturnType<typeof getAgent>>, client: PoolClient) => Promise<T>) {
+  const client = await db.connect()
+  try {
+    await client.query('BEGIN')
+    const result = await action(await getAgent(id, client), client)
+    await client.query('COMMIT')
+    return result
+  } catch (error) {
+    await client.query('ROLLBACK')
+    throw error
+  } finally {
+    client.release()
+  }
 }
 
 app.setErrorHandler((err, request, reply) => {
@@ -129,14 +147,46 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/model', async request => {
   )
   return result.rows[0]
 })
+app.get<{ Params: { id: string } }>('/api/agents/:id/profiles', async request => {
+  const { id, browser_profile } = await getAgent(request.params.id)
+  const { rows } = await db.query('SELECT id, name FROM browser_profiles WHERE agent_id = $1 ORDER BY created_at', [id])
+  return { active: browser_profile, profiles: [{ id: 'default', name: 'Default' }, ...rows] }
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/profiles', async (request, reply) => {
+  const { id } = await getAgent(request.params.id)
+  const { name } = z.object({ name: z.string().trim().min(1).max(40).refine(value => value.toLowerCase() !== 'default', 'Default is reserved') }).parse(request.body)
+  try {
+    const { rows } = await db.query('INSERT INTO browser_profiles (id, agent_id, name) VALUES ($1,$2,$3) RETURNING id,name', [randomUUID(), id, name])
+    return reply.code(201).send(rows[0])
+  } catch (error) {
+    if ((error as { code?: string }).code === '23505') throw new RuntimeError(409, 'A browser profile already has that name')
+    throw error
+  }
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/profile', async request => {
+  const { profile } = z.object({ profile: z.union([z.literal('default'), z.uuid()]) }).parse(request.body)
+  return lockAgent(request.params.id, async ({ id }, client) => {
+    if (profile !== 'default') {
+      const result = await client.query('SELECT id FROM browser_profiles WHERE agent_id = $1 AND id = $2', [id, profile])
+      if (!result.rowCount) throw new RuntimeError(404, 'Browser profile not found')
+    }
+    const status = await runtime<{ status: string }>('/agents/' + id)
+    if (status.status !== 'stopped') throw new RuntimeError(409, 'Stop the computer before switching browser profiles')
+    const active = await client.query("SELECT id FROM runs WHERE agent_id = $1 AND status IN ('queued','running')", [id])
+    if (active.rowCount) throw new RuntimeError(409, 'Cancel pending work before switching browser profiles')
+    await client.query('UPDATE agents SET browser_profile = $2 WHERE id = $1', [id, profile])
+    return { active: profile }
+  })
+})
 app.get<{ Params: { id: string } }>('/api/agents/:id/computer', async request => {
   const agent = await getAgent(request.params.id)
   return runtime('/agents/' + agent.id)
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/computer', async request => {
-  const agent = await getAgent(request.params.id)
   const body = z.object({ action: z.enum(['start', 'stop', 'restart']) }).parse(request.body)
-  return runtime('/agents/' + agent.id, 'POST', { ...body, resolution: agent.resolution })
+  return lockAgent(request.params.id, agent => runtime('/agents/' + agent.id, 'POST', {
+    ...body, resolution: agent.resolution, profile: agent.browser_profile,
+  }))
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/takeover', async request => {
   const { id } = await getAgent(request.params.id)
@@ -153,26 +203,30 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/release', async (request, 
 app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
   const { id } = await getAgent(request.params.id)
   const result = await db.query(`
-    SELECT id, prompt, output, activity, status, error, created_at, cancel_requested
-    FROM runs WHERE agent_id = $1 ORDER BY created_at DESC LIMIT 40
+    SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.cancel_requested,
+      COALESCE(p.name, 'Default') AS profile
+    FROM runs r LEFT JOIN browser_profiles p ON p.id::text = r.browser_profile AND p.agent_id = r.agent_id
+    WHERE r.agent_id = $1 ORDER BY r.created_at DESC LIMIT 40
   `, [id])
   return result.rows.reverse()
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/runs', async (request, reply) => {
-  const { id, provider, model } = await getAgent(request.params.id)
   const { prompt } = z.object({ prompt: z.string().trim().min(1).max(10000) }).parse(request.body)
-  const computer = await runtime<{ status: string; ownerControl: boolean }>('/agents/' + id)
-  if (computer.status !== 'running' || computer.ownerControl) throw new RuntimeError(409, 'Start the computer and release takeover before running a task')
-  try {
-    const run = await db.query(
-      "INSERT INTO runs (id, agent_id, prompt, status, provider, model) VALUES ($1,$2,$3,'queued',$4,$5) RETURNING id, status",
-      [randomUUID(), id, prompt, provider, model],
-    )
-    return reply.code(201).send(run.rows[0])
-  } catch (error) {
-    if ((error as { code?: string }).code === '23505') throw new RuntimeError(409, 'This agent already has an active run')
-    throw error
-  }
+  const run = await lockAgent(request.params.id, async ({ id, provider, model, browser_profile }, client) => {
+    const computer = await runtime<{ status: string; ownerControl: boolean }>('/agents/' + id)
+    if (computer.status !== 'running' || computer.ownerControl) throw new RuntimeError(409, 'Start the computer and release takeover before running a task')
+    try {
+      const result = await client.query(
+        "INSERT INTO runs (id, agent_id, prompt, status, provider, model, browser_profile) VALUES ($1,$2,$3,'queued',$4,$5,$6) RETURNING id,status",
+        [randomUUID(), id, prompt, provider, model, browser_profile],
+      )
+      return result.rows[0]
+    } catch (error) {
+      if ((error as { code?: string }).code === '23505') throw new RuntimeError(409, 'This agent already has an active run')
+      throw error
+    }
+  })
+  return reply.code(201).send(run)
 })
 app.post<{ Params: { id: string; run: string } }>('/api/agents/:id/runs/:run/cancel', async (request, reply) => {
   const { id } = await getAgent(request.params.id)

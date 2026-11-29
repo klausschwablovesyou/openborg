@@ -24,9 +24,11 @@ const display = ['DISPLAY=:1', 'XAUTHORITY=/tmp/openborg-xauth']
 const leases = new Map<string, { key: string; mode: 'run' | 'owner'; until: number; clients: Set<WebSocket>; busy: boolean }>()
 const lifecycle = new Set<string>()
 const idSchema = z.uuid()
+const profileSchema = z.union([z.literal('default'), z.uuid()])
 const startSchema = z.object({
   action: z.enum(['start', 'stop', 'restart']),
   resolution: z.enum(['1280x800', '1600x900', '1920x1080']),
+  profile: profileSchema.default('default'),
 })
 const tools = z.discriminatedUnion('name', [
   z.object({
@@ -150,7 +152,11 @@ async function ensureNetwork(id: string) {
   }
 }
 
-async function start(id: string, resolution: string) {
+function computerProfile(env: string[] | undefined) {
+  return env?.find(value => value.startsWith('OPENBORG_PROFILE='))?.split('=', 2)[1] ?? 'default'
+}
+
+async function start(id: string, resolution: string, profile: string) {
   await ensureNetwork(id)
   let current
   try {
@@ -160,7 +166,7 @@ async function start(id: string, resolution: string) {
   }
   if (current?.State.Running) return
   const desired = await docker.getImage(image).inspect()
-  if (current && current.Image !== desired.Id) {
+  if (current && (current.Image !== desired.Id || computerProfile(current.Config.Env) !== profile)) {
     await computer(id).remove()
     current = undefined
   }
@@ -168,7 +174,7 @@ async function start(id: string, resolution: string) {
     await docker.createContainer({
       name: 'openborg-agent-' + id, Image: desired.Id, User: desk,
       Labels: { 'org.openborg.agent': id },
-      Env: ['OPENBORG_RESOLUTION=' + resolution, 'HTTP_PROXY=http://egress:3128', 'HTTPS_PROXY=http://egress:3128',
+      Env: ['OPENBORG_RESOLUTION=' + resolution, 'OPENBORG_PROFILE=' + profile, 'HTTP_PROXY=http://egress:3128', 'HTTPS_PROXY=http://egress:3128',
         'http_proxy=http://egress:3128', 'https_proxy=http://egress:3128'],
       HostConfig: {
         NetworkMode: agentNetwork(id), Init: false, ReadonlyRootfs: true,
@@ -210,7 +216,7 @@ app.get<{ Params: { id: string } }>('/agents/:id', async request => {
 })
 app.post<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
-  const { action, resolution } = startSchema.parse(request.body)
+  const { action, resolution, profile } = startSchema.parse(request.body)
   if (lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'Release control or cancel the active run first' })
   lifecycle.add(id)
   try {
@@ -219,7 +225,7 @@ app.post<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
         if (!missing(error) && (error as { statusCode?: number }).statusCode !== 304) throw error
       })
     }
-    if (action !== 'stop') await start(id, resolution)
+    if (action !== 'stop') await start(id, resolution, profile)
     return { status: await checkComputer(id), ownerControl: false }
   } finally {
     lifecycle.delete(id)
@@ -227,13 +233,19 @@ app.post<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
 })
 app.post<{ Params: { id: string } }>('/agents/:id/lease', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
-  const { mode } = z.object({ mode: z.enum(['run', 'owner']) }).parse(request.body)
+  const { mode, profile } = z.object({ mode: z.enum(['run', 'owner']), profile: profileSchema.optional() }).parse(request.body)
   if (!authorized(mode, request.headers.authorization)) return reply.code(403).send({ error: 'Invalid lease role' })
   if (lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'The computer is already in use' })
   const lease = { mode, key: randomUUID(), until: Date.now() + (mode === 'owner' ? 10 : 6) * 60_000, clients: new Set<WebSocket>(), busy: false }
   leases.set(id, lease)
   try {
-    if (await checkComputer(id) === 'running') return { key: lease.key, until: lease.until }
+    if (await checkComputer(id) === 'running') {
+      if (mode === 'run' && profile && computerProfile((await computer(id).inspect()).Config.Env) !== profile) {
+        leases.delete(id)
+        return reply.code(409).send({ error: 'Start the browser profile selected for this run' })
+      }
+      return { key: lease.key, until: lease.until }
+    }
     leases.delete(id)
     return reply.code(409).send({ error: 'Start the computer and wait for its desktop' })
   } catch (error) {

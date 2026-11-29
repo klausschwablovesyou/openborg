@@ -15,6 +15,12 @@ export async function migrate() {
       );
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'anthropic'
         CHECK (provider IN ('anthropic', 'openai'));
+      ALTER TABLE agents ADD COLUMN IF NOT EXISTS browser_profile text NOT NULL DEFAULT 'default';
+      CREATE TABLE IF NOT EXISTS browser_profiles (
+        id uuid PRIMARY KEY, agent_id uuid NOT NULL REFERENCES agents(id), name text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS browser_profiles_agent_name ON browser_profiles (agent_id, lower(name));
       CREATE TABLE IF NOT EXISTS runs (
         id uuid PRIMARY KEY, agent_id uuid NOT NULL REFERENCES agents(id), prompt text NOT NULL,
         output text NOT NULL DEFAULT '', activity text[] NOT NULL DEFAULT '{}',
@@ -24,6 +30,7 @@ export async function migrate() {
       );
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS provider text CHECK (provider IN ('anthropic', 'openai'));
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS model text;
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS browser_profile text;
       CREATE TABLE IF NOT EXISTS model_calls (
         run_id uuid NOT NULL REFERENCES runs(id), round int NOT NULL,
         provider text NOT NULL CHECK (provider IN ('anthropic', 'openai')), model text NOT NULL,
