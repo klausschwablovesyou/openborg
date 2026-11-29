@@ -14,6 +14,8 @@ Launch the app, enter your server's HTTPS address or the local Docker URL (`http
 
 To run the desktop client from source, use `npm --prefix apps/desktop ci` followed by `npm --prefix apps/desktop start`. Run `npm --prefix apps/desktop run package` to build an installer for the current platform.
 
+The Windows package workflow installs the generated executable on a Windows runner and checks that the installed app can sign in to a local test workspace.
+
 ## Signed desktop releases
 
 The **Desktop packages** workflow can build and verify signed installers from `main` with the `signed` input. Select `macos_only` for a macOS rehearsal on both CPU architectures. An official stable tag builds all platforms and requires a passing core CI run for the same commit. Match the stable tag to both package versions. The workflow verifies Apple signing and stapled notarization tickets for the app and DMG, the Windows installer’s Authenticode signature, and the Linux package’s detached signature before publishing.
