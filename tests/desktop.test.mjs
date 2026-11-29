@@ -29,19 +29,29 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   const opening = electron.waitForEvent('window')
   await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
   const page = await opening
-  let watchSocket
-  let shellSocket
-  await page.routeWebSocket(/\/ws\/agents\/[^/]+\/watch$/, socket => {
-    watchSocket = socket
-    socket.connectToServer()
-  })
-  await page.routeWebSocket(/\/ws\/agents\/[^/]+\/terminal\?/, socket => {
-    shellSocket = socket
-    socket.connectToServer()
-  })
   await page.getByLabel('Owner password').fill(process.env.OPENBORG_PASSWORD)
+  const signingIn = page.waitForResponse(response => new URL(response.url()).pathname === '/api/login')
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  assert.equal((await signingIn).status(), 200, 'Owner sign-in')
+  await page.getByLabel('Owner password').waitFor({ state: 'hidden' })
   assert.equal(await page.evaluate(() => typeof window.openborgLauncher), 'undefined')
+  // Observe native sockets without proxying away the browser's session and Origin headers.
+  await page.evaluate(() => {
+    const BrowserSocket = window.WebSocket
+    const sockets = new Map()
+    window.WebSocket = new Proxy(BrowserSocket, {
+      construct(Socket, args) {
+        const socket = new Socket(...args)
+        sockets.set(new URL(socket.url).pathname.split('/').at(-1), socket)
+        return socket
+      },
+    })
+    window.closeTestDesktopSocket = mode => {
+      const socket = sockets.get(mode)
+      if (socket?.readyState !== BrowserSocket.OPEN) throw new Error('Expected a connected ' + mode + ' socket')
+      socket.close(4000)
+    }
+  })
   await page.getByRole('button', { name: 'Create agent', exact: true }).first().click()
   const agent = page.getByRole('dialog')
   const name = 'Desktop CI ' + Date.now()
@@ -53,8 +63,7 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   await page.getByLabel('Read-only Linux desktop').locator('canvas').waitFor({ timeout: 60_000 })
   await page.getByText('Watch only', { exact: true }).waitFor()
   await page.locator('.screen-message').waitFor({ state: 'hidden' })
-  assert.ok(watchSocket)
-  await watchSocket.close({ code: 1011 })
+  await page.evaluate(() => window.closeTestDesktopSocket('watch'))
   await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
   await page.locator('.screen-message').waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: 'Take over', exact: true }).click()
@@ -66,8 +75,7 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   const shell = page.getByRole('button', { name: 'Terminal', exact: true })
   await shell.click()
   await terminal.getByText(/borgdesk@/).first().waitFor()
-  assert.ok(shellSocket)
-  await shellSocket.close({ code: 1011 })
+  await page.evaluate(() => window.closeTestDesktopSocket('terminal'))
   await terminal.getByRole('button', { name: 'Reconnect terminal' }).click()
   await terminal.getByText(/borgdesk@/).first().waitFor()
   // The test owns this guest and can focus a known desktop application before sending remote input.
