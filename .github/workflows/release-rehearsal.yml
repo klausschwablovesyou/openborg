@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/release-rehearsal.yml', 'tests/release-drill.*', 'tests/owner-client.mjs', 'bin/openborg', 'docker-compose.yml', 'Dockerfile', 'infrastructure/deployment/**']
+    paths: ['.github/workflows/release-rehearsal.yml', 'tests/release-drill.*', 'tests/owner-client.mjs', 'bin/openborg', 'docker-compose.yml', 'Dockerfile', 'infrastructure/deployment/**', 'infrastructure/agent-image/**']
 
 permissions:
   contents: read
@@ -29,3 +29,23 @@ jobs:
               (cd "$checkout" && docker compose ps -a && docker compose logs --tail=50)
             fi
           done
+
+  arm64:
+    name: Native Linux ARM64 worker
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - name: Install and exercise the ARM64 worker
+        run: |
+          test "$(uname -m)" = aarch64
+          COMPOSE_FILE=docker-compose.yml:tests/compose.yml bin/openborg install
+          node --env-file=.env tests/release-drill.mjs seed "$RUNNER_TEMP/openborg-arm64.json"
+      - name: Verify ARM64 Chromium runs sandboxed
+        run: >-
+          docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges
+          --security-opt seccomp=infrastructure/agent-image/chromium-seccomp.json -e HOME=/home/borgdesk
+          --entrypoint node openborg-agent:local --input-type=module < tests/browser-addons.mjs

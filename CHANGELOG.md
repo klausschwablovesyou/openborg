@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added native Linux ARM64 installation and sandboxed Chromium checks to the release rehearsal.
 - Pinned the base, database, and ingress container images by digest.
 - Added a real OpenBao TLS test for scoped KV reads and secret rotation.
 - Added a mobile WebKit regression test for desktop takeover, remote typing, and the terminal.
