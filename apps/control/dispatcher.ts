@@ -4,7 +4,7 @@ import OpenAI from 'openai'
 import { ApiError as GeminiAPIError } from '@google/genai'
 import { runGemini } from './gemini.ts'
 import { runClaude } from './claude.ts'
-import { runCompatible, runOpenAI, runXAI } from './openai.ts'
+import { runCompatible, runOpenAI, runOpenRouter, runXAI } from './openai.ts'
 import type { ToolResult } from './model-tools.ts'
 import { summarizeUsage } from './usage.ts'
 import { providerNames, providerSettings, type Provider } from './providers.ts'
@@ -23,7 +23,7 @@ type Run = {
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
 const concurrency = 2
-const runModel = { anthropic: runClaude, openai: runOpenAI, xai: runXAI, gemini: runGemini, compatible: runCompatible }
+const runModel = { anthropic: runClaude, openai: runOpenAI, xai: runXAI, gemini: runGemini, openrouter: runOpenRouter, compatible: runCompatible }
 const terminate = () => shutdown.abort()
 process.on('SIGTERM', terminate)
 process.on('SIGINT', terminate)
@@ -126,7 +126,7 @@ async function execute(run: Run) {
       error = signal.aborted ? 'The task timed out'
         : failure instanceof Anthropic.APIError || failure instanceof OpenAI.APIError || failure instanceof GeminiAPIError ? providerNames[run.provider] + ' API request failed' + (failure.status ? ' (HTTP ' + failure.status + ')' : '')
         : failure instanceof RuntimeError ? failure.message
-        : failure instanceof Error && /^(Set (ANTHROPIC|OPENAI|XAI|GEMINI|OPENBORG_COMPATIBLE)|Claude reached|(OpenAI(?:-compatible)?|xAI|Gemini) (reached|did not complete))/.test(failure.message) ? failure.message
+        : failure instanceof Error && /^(Set (ANTHROPIC|OPENAI|XAI|GEMINI|OPENROUTER|OPENBORG_COMPATIBLE)|Claude reached|(OpenAI(?:-compatible)?|xAI|Gemini|OpenRouter) (reached|did not complete))/.test(failure.message) ? failure.message
         : 'The task could not complete'
     }
   } finally {

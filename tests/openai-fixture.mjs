@@ -5,8 +5,9 @@ export function openaiFixture({ include, input, model, store, tools }, response)
   }
   const results = input.filter(item => item.type === 'function_call_output')
   const grok = model === 'grok-4.7'
-  const compatible = model === 'fixture/model'
-  const label = grok ? 'Grok' : compatible ? 'Compatible' : 'OpenAI'
+  const openrouter = model === 'openrouter/auto'
+  const compatible = model === 'fixture/model' || openrouter
+  const label = grok ? 'Grok' : openrouter ? 'OpenRouter' : compatible ? 'Compatible' : 'OpenAI'
   if (compatible && include !== undefined) {
     response.writeHead(422).end()
     return
@@ -50,6 +51,7 @@ export function openaiFixture({ include, input, model, store, tools }, response)
       output: grok && item.type === 'function_call' ? [{ type: 'reasoning', id: 'rs_' + results.length, summary: [], encrypted_content: 'test-only' }, item] : [item],
       usage: {
         input_tokens: 140, output_tokens: 20, total_tokens: 160,
+        ...(openrouter ? { cost: results.length === 0 ? 0 : 0.0012 } : {}),
         ...(grok ? { cost_in_usd_ticks: 37756000 }
           : { input_tokens_details: { cached_tokens: 40 }, output_tokens_details: { reasoning_tokens: 12 } }),
       },

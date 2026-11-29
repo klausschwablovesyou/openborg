@@ -47,3 +47,22 @@ test('xAI reads the language catalog and preserves selectable aliases', async ()
   })
   assert.deepEqual(models.map(model => model.id).sort(), ['grok-4.7', 'grok-latest'])
 })
+
+test('OpenRouter preserves namespaced models with tool calling and desktop image input', async () => {
+  const agentModel = {
+    id: 'openrouter/auto', name: 'OpenRouter Auto',
+    architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] },
+    supported_parameters: ['tools'],
+  }
+  const models = await listProviderModels('openrouter', signal, async (input, options) => {
+    assert.equal(String(input), 'https://openrouter.ai/api/v1/models')
+    assert.equal(options?.redirect, 'error')
+    return Response.json({ data: [
+      agentModel,
+      { ...agentModel, id: 'example/text', architecture: { input_modalities: ['text'], output_modalities: ['text'] } },
+      { ...agentModel, id: 'example/no-tools', supported_parameters: [] },
+      { id: 'example/missing-metadata' },
+    ] })
+  })
+  assert.deepEqual(models, [{ id: 'openrouter/auto', label: 'OpenRouter Auto' }])
+})

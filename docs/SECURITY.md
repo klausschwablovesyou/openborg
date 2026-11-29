@@ -42,7 +42,7 @@ Workspace transfers use owner-authenticated routes and are scoped to one running
 
 The desktop preview accepts HTTPS servers and loopback HTTP for local Docker. The workspace gets a sandboxed Chromium renderer with no Node.js access or launcher bridge. Navigation is restricted to the configured origin, pop-ups and device permissions are denied, and TLS certificate errors use Chromium defaults. Accessing an OpenBorg server through the desktop app still requires trusting that server.
 
-An OpenAI-compatible endpoint is a deployment setting. Use an endpoint you trust to receive prompts, tool results, and screenshots. The dispatcher uses HTTPS for configured API keys and rejects redirects from compatible endpoints.
+An OpenAI-compatible endpoint is a deployment setting. Use an endpoint you trust to receive prompts, tool results, and screenshots. The dispatcher uses HTTPS for configured API keys and rejects redirects from OpenRouter and custom compatible endpoints. OpenRouter routes requests to upstream providers according to your account settings. Review those settings before assigning agents that handle sensitive data. [OpenRouter provider routing](https://openrouter.ai/docs/guides/routing/provider-selection)
 
 Emergency stop disables new runs, fences the active lease, cancels the provider request, stops worker execution and closes input and terminal sessions. Record incomplete external work with its side-effect status. Preserve volumes for a deliberate restart. Test cross-agent access denial, public port exposure, monitor-only input rejection, resource exhaustion, secret disclosure through tool results, and malicious page instructions before release.
 

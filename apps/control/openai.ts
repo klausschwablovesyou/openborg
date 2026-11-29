@@ -14,6 +14,18 @@ export function runXAI(turn: ModelTurn) {
   return runResponses(turn, api, 'xAI')
 }
 
+export function openRouterEndpoint() {
+  return process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1'
+}
+
+export function runOpenRouter(turn: ModelTurn) {
+  const api = new OpenAI({
+    apiKey: process.env.OPENROUTER_API_KEY, baseURL: openRouterEndpoint(), timeout: 60_000, maxRetries: 0,
+    fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }),
+  })
+  return runResponses(turn, api, 'OpenRouter')
+}
+
 export function compatibleEndpoint(input: string, apiKey?: string) {
   const url = URL.parse(input)
   if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
@@ -33,7 +45,7 @@ export function runCompatible(turn: ModelTurn) {
   return runResponses(turn, api, 'OpenAI-compatible')
 }
 
-async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | 'xAI' | 'OpenAI-compatible') {
+async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | 'xAI' | 'OpenRouter' | 'OpenAI-compatible') {
   const input: ResponseInput = [...turn.history]
   const instructions = systemPrompt(turn)
   for (let round = 0; round < 12; round++) {
@@ -42,7 +54,7 @@ async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | '
     const stream = await api.responses.create({
       model: turn.model, instructions, stream: true, store: false,
       max_output_tokens: 4096, parallel_tool_calls: false,
-      include: provider === 'OpenAI-compatible' ? undefined : ['reasoning.encrypted_content'],
+      include: provider === 'OpenAI' || provider === 'xAI' ? ['reasoning.encrypted_content'] : undefined,
       input,
       tools: availableTools(turn).map(tool => ({
         type: 'function', name: tool.name, description: tool.description, parameters: tool.input_schema, strict: false,
@@ -57,7 +69,7 @@ async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | '
       }
     }
     if (response?.usage) {
-      const usage = response.usage as Response['usage'] & { cost_in_usd_ticks?: number }
+      const usage = response.usage as Response['usage'] & { cost_in_usd_ticks?: number; cost?: number | null }
       const cached = usage.input_tokens_details?.cached_tokens ?? 0
       await turn.reportUsage(round, {
         model: response.model,
@@ -68,7 +80,9 @@ async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | '
         cacheWrite1h: 0,
         cacheWriteUnclassified: 0,
         reasoning: usage.output_tokens_details?.reasoning_tokens ?? 0,
-        billedUsdTicks: usage.cost_in_usd_ticks,
+        billedUsdTicks: provider === 'OpenRouter'
+          ? typeof usage.cost === 'number' && usage.cost >= 0 ? Math.round(usage.cost * 10_000_000_000) : undefined
+          : usage.cost_in_usd_ticks,
       })
     }
     if (response?.status !== 'completed') throw new Error(provider + ' did not complete the response')

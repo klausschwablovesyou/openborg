@@ -13,6 +13,11 @@ createServer(async (request, response) => {
       catalog = { data: [{ id: 'claude-sonnet-4-6', created_at: '2026-02-17T00:00:00Z', display_name: 'Claude Sonnet 4.6' }], has_more: false }
     } else if (request.headers['x-goog-api-key']) {
       catalog = { models: [{ name: 'models/gemini-3.8-flash', displayName: 'Gemini 3.8 Flash', supportedGenerationMethods: ['generateContent'] }] }
+    } else if (request.headers.authorization === 'Bearer openrouter-fixture') {
+      catalog = { data: [{
+        id: 'openrouter/auto', name: 'OpenRouter Auto',
+        architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] }, supported_parameters: ['tools'],
+      }] }
     } else if (request.headers.authorization === 'Bearer openborg-local') {
       catalog = { data: [{ id: 'fixture/model' }] }
     } else {
@@ -31,7 +36,12 @@ createServer(async (request, response) => {
   for await (const chunk of request) chunks.push(chunk)
   const payload = JSON.parse(Buffer.concat(chunks).toString())
   if (gemini) return geminiFixture(payload, response)
-  if (request.url === '/v1/responses') return openaiFixture(payload, response)
+  if (request.url === '/v1/responses') {
+    if (payload.model === 'openrouter/auto' && request.headers.authorization !== 'Bearer openrouter-fixture') {
+      return response.writeHead(401).end()
+    }
+    return openaiFixture(payload, response)
+  }
   const { messages, model, tools } = payload
   const last = messages.at(-1).content
   const promptIndex = messages.findLastIndex(message => message.role === 'user' && typeof message.content === 'string')

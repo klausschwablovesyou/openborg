@@ -27,6 +27,7 @@ const standardRates: Record<Provider, Record<string, readonly [number, number, n
   },
   xai: {},
   gemini: { 'gemini-3.8-flash': [0.75, 3.75, 0.075] },
+  openrouter: {},
   compatible: {},
 }
 
@@ -36,7 +37,7 @@ export function summarizeUsage(provider: Provider, usage: ProviderUsage, now = n
   const rates = provider === 'gemini' && model === 'gemini-3.8-flash' && now >= new Date('2027-01-01')
     ? [1.50, 7.50, 0.15] as const : standardRates[provider][model]
   const completePricing = rates && cacheWrite === usage.cacheWrite5m + usage.cacheWrite1h
-  const billed = provider === 'xai' && usage.billedUsdTicks !== undefined &&
+  const billed = (provider === 'xai' || provider === 'openrouter') && usage.billedUsdTicks !== undefined &&
     Number.isSafeInteger(usage.billedUsdTicks) && usage.billedUsdTicks >= 0 ? usage.billedUsdTicks : undefined
   const estimatedMicros = billed !== undefined ? Math.round(billed / 10_000) : completePricing
     ? Math.round(usage.input * rates[0] + usage.output * rates[1] + usage.cacheRead * rates[2]

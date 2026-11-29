@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { compatibleEndpoint } from './openai.ts'
+import { compatibleEndpoint, openRouterEndpoint } from './openai.ts'
 import { providerSettings, type Provider } from './providers.ts'
 
 export type CatalogModel = { id: string; label: string }
@@ -17,6 +17,11 @@ const sdkModel = z.object({ id: z.string(), created: z.number().optional(), crea
 const geminiModel = z.object({ name: z.string(), displayName: z.string().optional(), supportedGenerationMethods: z.array(z.string()).default([]) })
 const xaiModel = sdkModel.extend({ input_modalities: z.array(z.string()), output_modalities: z.array(z.string()),
   aliases: z.array(z.string()).optional() })
+const openRouterModel = sdkModel.extend({
+  name: z.string(),
+  architecture: z.object({ input_modalities: z.array(z.string()), output_modalities: z.array(z.string()) }),
+  supported_parameters: z.array(z.string()),
+})
 const byVersion = new Intl.Collator('en', { numeric: true })
 const nonAgentModel = /(?:^|-)(?:audio|transcribe|tts|realtime|search|embedding|moderation|image|video|live|aqa)(?:-|$)/i
 
@@ -48,6 +53,10 @@ export async function listProviderModels(provider: Provider, signal: AbortSignal
       headers = { authorization: 'Bearer ' + token }
       if (process.env.OPENAI_ORG_ID) headers['openai-organization'] = process.env.OPENAI_ORG_ID
       if (process.env.OPENAI_PROJECT_ID) headers['openai-project'] = process.env.OPENAI_PROJECT_ID
+      break
+    case 'openrouter':
+      base = openRouterEndpoint()
+      headers = { authorization: 'Bearer ' + token }
       break
     case 'compatible': {
       const key = process.env.OPENBORG_COMPATIBLE_API_KEY || undefined
@@ -83,6 +92,18 @@ export async function listProviderModels(provider: Provider, signal: AbortSignal
         }
       }
       next = data.nextPageToken
+    } else if (provider === 'openrouter') {
+      const data = z.object({ data: z.array(z.unknown()) }).parse(body)
+      for (const entry of data.data) {
+        const model = openRouterModel.safeParse(entry)
+        if (!model.success) continue
+        const { id, name, created, architecture, supported_parameters } = model.data
+        if (idSchema.safeParse(id).success && architecture.input_modalities.includes('text') &&
+            architecture.input_modalities.includes('image') && architecture.output_modalities.includes('text') &&
+            supported_parameters.includes('tools')) {
+          output.push({ id, label: name, date: created })
+        }
+      }
     } else if (provider === 'xai') {
       const data = z.object({ models: z.array(xaiModel) }).parse(body)
       for (const model of data.models) {

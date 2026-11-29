@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.18.0
+
+- Added OpenRouter as a provider with a dedicated API key, a refreshable model catalog, and Auto Router as the default.
+- Added provider-reported OpenRouter token and cost accounting. CI exercises the model picker, streamed tool calls with screenshots, and per-agent billing.
+
 ## 0.17.0
 
 - Added self-hosted OpenBao KV v2 as a secret source for GitHub, Slack, and monitoring connectors alongside Doppler and the built-in vault.

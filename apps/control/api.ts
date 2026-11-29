@@ -47,7 +47,7 @@ const modelSettings = {
 }
 
 function resolveModel(provider: Provider, model: string) {
-  if (model.includes('/') && provider !== 'compatible') throw new RuntimeError(400, 'Enter a model ID without a path')
+  if (model.includes('/') && provider !== 'compatible' && provider !== 'openrouter') throw new RuntimeError(400, 'Enter a model ID without a path')
   const selected = model || defaultModel(provider)
   if (!selected) throw new RuntimeError(400, 'Enter a model ID for your compatible endpoint')
   return selected

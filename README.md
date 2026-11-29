@@ -5,7 +5,7 @@
 <h1 align="center">OpenBorg</h1>
 
 <p align="center"><strong>Your agents. Their computers. Your infrastructure.</strong></p>
-<p align="center">An open-source, self-hosted alternative to Grokbot. Give Claude, GPT, Grok, or Gemini a real Linux computer, watch it work, and take over whenever you need to.</p>
+<p align="center">An open-source, self-hosted alternative to Grokbot. Give Claude, GPT, Grok, Gemini, or an OpenRouter model a real Linux computer, watch it work, and take over whenever you need to.</p>
 
 <p align="center">
   <a href="https://github.com/ktamas77/openborg/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ktamas77/openborg/actions/workflows/ci.yml/badge.svg" /></a>
@@ -27,7 +27,7 @@ Ask your agent to research a site and save a report. Follow along in the live de
 - **Pick up where you left off.** Conversation history, browser sessions, and workspace files survive restarts.
 - **Hands-on whenever you need it.** Switch between watch-only and private keyboard and mouse takeover. Open an interactive shell from the same workspace. On phones, expand the remote desktop and use the touch keyboard.
 - **Hand off files.** Upload inputs or download reports through **Files** in the agent workspace. Each agent keeps its own copies.
-- **Choose the model per agent.** Use Claude Opus or Sonnet, eligible GPT and Codex models, Grok, or Gemini. They can use bundled Playwright, desktop input, screenshots, and a bounded shell. [Claude models](https://platform.claude.com/docs/en/models/overview) · [OpenAI models](https://developers.openai.com/api/docs/models) · [Grok models](https://docs.x.ai/developers/models) · [Gemini models](https://aistudio.google.com/docs/models)
+- **Choose the model per agent.** Use Claude Opus or Sonnet, eligible GPT and Codex models, Grok, Gemini, or models from OpenRouter. They can use bundled Playwright, desktop input, screenshots, and a bounded shell. [Claude models](https://platform.claude.com/docs/en/models/overview) · [OpenAI models](https://developers.openai.com/api/docs/models) · [Grok models](https://docs.x.ai/developers/models) · [Gemini models](https://aistudio.google.com/docs/models) · [OpenRouter catalog](https://openrouter.ai/models)
 - **Find the official browser add-ons.** The agent browser’s **OpenBorg add-ons** bookmark folder includes ChatGPT and Claude in Chrome. Install and authorize them within a supported browser profile. [Browser add-ons](docs/DEPLOYMENT.md#browser-add-ons)
 - **Host it yourself.** Run on your laptop or a Linux server with Docker Compose. Your agent computers, browser state, files, and conversation history stay on your host. The configured model API processes task messages and tool results.
 
@@ -56,6 +56,7 @@ cd openborg
   printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
   printf 'ANTHROPIC_API_KEY=\n'
   printf 'OPENAI_API_KEY=\n'
+  printf 'OPENROUTER_API_KEY=\n'
   printf 'XAI_API_KEY=\n'
   printf 'GEMINI_API_KEY=\n'
 } > .env)
@@ -65,12 +66,12 @@ docker compose up -d --build
 
 1. Open **http://localhost:4080** and sign in with `OPENBORG_PASSWORD` from `.env`. Use **Passkeys** after signing in to enroll passwordless access on localhost or HTTPS.
 2. Create an agent and select **Start computer**. Try **Take over** or **Terminal**. Both work before you set up a model.
-3. Set your provider’s API key in `.env` using `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, or `GEMINI_API_KEY` and run `docker compose up -d dispatcher`. Choose a provider and a model from its catalog when creating an agent, or click **Model** to change an existing agent. Use **↻** beside the dropdown to refresh it on demand.
+3. Set your provider’s API key in `.env` using `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY`, or `OPENROUTER_API_KEY` and run `docker compose up -d dispatcher`. Choose a provider and a model from its catalog when creating an agent, or click **Model** to change an existing agent. Use **↻** beside the dropdown to refresh it on demand.
 4. Give the agent a task like *Open example.com, tell me the page title, and save it to /workspace/report.txt.*
 
-Open **Profile** to see **Billing**. It shows recorded tokens and USD costs per agent and across the installation, using standard-rate estimates for Anthropic, OpenAI, and supported Gemini models and reported request costs for xAI where available. Filter by period, provider, or model, and expand **Recent runs** for details. Calls with missing usage or prices are flagged. [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) · [OpenAI pricing](https://developers.openai.com/api/docs/pricing) · [xAI usage costs](https://docs.x.ai/developers/cost-tracking) · [Gemini pricing](https://aistudio.google.com/docs/pricing)
+Open **Profile** to see **Billing**. It shows recorded tokens and USD costs per agent and across the installation, using standard-rate estimates for Anthropic, OpenAI, and supported Gemini models and reported request costs for xAI and OpenRouter where available. Filter by period, provider, or model, and expand **Recent runs** for details. Calls with missing usage or prices are flagged. [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) · [OpenAI pricing](https://developers.openai.com/api/docs/pricing) · [xAI usage costs](https://docs.x.ai/developers/cost-tracking) · [Gemini pricing](https://aistudio.google.com/docs/pricing) · [OpenRouter request usage](https://openrouter.ai/docs/api/api-reference/responses/create-a-response)
 
-To connect an OpenAI-compatible Responses endpoint, set `OPENBORG_COMPATIBLE_BASE_URL` and select **OpenAI-compatible** with a model from the endpoint’s catalog. For private local inference or OpenRouter, see the [endpoint setup guide](docs/DEPLOYMENT.md#openai-compatible-endpoints).
+To connect an OpenAI-compatible Responses endpoint, set `OPENBORG_COMPATIBLE_BASE_URL` and select **OpenAI-compatible** with a model from the endpoint’s catalog. For private local inference, see the [endpoint setup guide](docs/DEPLOYMENT.md#openai-compatible-endpoints).
 
 ## Connect GitHub
 
@@ -114,13 +115,13 @@ OpenBorg currently targets a trusted, single owner. The agent has broad access t
 
 ## Roadmap
 
-**Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude, OpenAI, Grok, and Gemini, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub, background automations, Doppler-backed GitHub and Slack credentials, and Slack status notifications.
+**Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude, OpenAI, Grok, Gemini, and OpenRouter, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub, background automations, Doppler and OpenBao references for supported connector credentials, and Slack status notifications.
 
 **Planned** — Broader connector operations and approvals, sandboxed stdio MCP, signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
 
 ## Tests
 
-CI runs type checks, unit tests, the Compose task smoke test, and a Chromium test for passkeys, desktop takeover, phone keyboard input, and per-agent workspace isolation. The Compose smoke test uses local Anthropic, OpenAI, xAI, and Gemini fixtures and a controlled website to verify tool execution, usage accounting, browser-session persistence, and profile isolation.
+CI runs type checks, unit tests, the Compose task smoke test, and a Chromium test for passkeys, desktop takeover, phone keyboard input, and per-agent workspace isolation. The Compose smoke test uses local Anthropic, OpenAI, xAI, Gemini, and OpenRouter fixtures and a controlled website to verify tool execution, usage accounting, browser-session persistence, and profile isolation.
 
 With a disposable local instance running, use `npm ci`, `npm exec -- playwright-core install chromium`, and `node --env-file=.env --test tests/browser.test.mjs` to run the browser check. It creates two demo agents.
 
