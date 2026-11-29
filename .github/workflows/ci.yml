@@ -57,6 +57,8 @@ jobs:
       - name: Diagnose a failed run
         if: failure()
         run: |
-          docker compose ps -a
-          docker compose logs --tail=40
+          if [[ -f .env ]]; then
+            docker compose ps -a
+            docker compose logs --tail=40
+          fi
           docker ps -aq --filter label=org.openborg.agent | xargs -r -n1 docker logs --tail=35

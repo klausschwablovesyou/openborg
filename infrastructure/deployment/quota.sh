@@ -14,11 +14,11 @@ apply_project_quota() {
   [[ "$report" == *'Accounting: ON'* && "$report" == *'Enforcement: ON'* ]] ||
     fail 'Project quota accounting and enforcement must both be enabled.'
   if [[ "$current" == 0 ]]; then
-    report=$(LC_ALL=C xfs_quota -x -c "quota -p -i -N -n -v $project" "$mount")
+    report=$(LC_ALL=C xfs_quota -x -c "report -p -i -N -n -L $project -U $project" "$mount")
     if awk -v project="$project" '$1==project || $1=="#"project {if ($2!=0 || $3!=0 || $4!=0) found=1} END {exit !found}' <<< "$report"; then
       fail "XFS project $project is already assigned. Choose a different project ID."
     fi
-    report=$(LC_ALL=C xfs_quota -x -c "quota -p -b -N -n -v $project" "$mount")
+    report=$(LC_ALL=C xfs_quota -x -c "report -p -b -N -n -L $project -U $project" "$mount")
     if awk -v project="$project" '$1==project || $1=="#"project {if ($2!=0 || $3!=0 || $4!=0) found=1} END {exit !found}' <<< "$report"; then
       fail "XFS project $project already has a block quota. Choose a different project ID."
     fi
