@@ -18,9 +18,10 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
     await electron?.close()
     await rm(profile, { recursive: true, force: true })
   })
+  const installer = process.env.OPENBORG_TEST_DESKTOP_PATH
   electron = await _electron.launch({
-    executablePath: requireDesktop('electron'),
-    args: [fileURLToPath(desktop), '--user-data-dir=' + profile],
+    executablePath: installer || requireDesktop('electron'),
+    args: [...(installer ? [] : [fileURLToPath(desktop)]), '--user-data-dir=' + profile],
     chromiumSandbox: true,
   })
   const launcher = await electron.firstWindow()
@@ -28,6 +29,16 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   const opening = electron.waitForEvent('window')
   await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
   const page = await opening
+  let watchSocket
+  let shellSocket
+  await page.routeWebSocket(/\/ws\/agents\/[^/]+\/watch$/, socket => {
+    watchSocket = socket
+    socket.connectToServer()
+  })
+  await page.routeWebSocket(/\/ws\/agents\/[^/]+\/terminal\?/, socket => {
+    shellSocket = socket
+    socket.connectToServer()
+  })
   await page.getByLabel('Owner password').fill(process.env.OPENBORG_PASSWORD)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   assert.equal(await page.evaluate(() => typeof window.openborgLauncher), 'undefined')
@@ -41,6 +52,11 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   await page.getByRole('button', { name: 'Start computer' }).click()
   await page.getByLabel('Read-only Linux desktop').locator('canvas').waitFor({ timeout: 60_000 })
   await page.getByText('Watch only', { exact: true }).waitFor()
+  await page.locator('.screen-message').waitFor({ state: 'hidden' })
+  assert.ok(watchSocket)
+  await watchSocket.close({ code: 1011 })
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+  await page.locator('.screen-message').waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: 'Take over', exact: true }).click()
   const screen = page.getByLabel('Controllable Linux desktop').locator('canvas')
   await screen.waitFor()
@@ -49,6 +65,10 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   const terminal = page.getByLabel('Agent terminal')
   const shell = page.getByRole('button', { name: 'Terminal', exact: true })
   await shell.click()
+  await terminal.getByText(/borgdesk@/).first().waitFor()
+  assert.ok(shellSocket)
+  await shellSocket.close({ code: 1011 })
+  await terminal.getByRole('button', { name: 'Reconnect terminal' }).click()
   await terminal.getByText(/borgdesk@/).first().waitFor()
   // The test owns this guest and can focus a known desktop application before sending remote input.
   await page.keyboard.type("printf '%s\\n' 'read -r line' 'printf \"%s\\n\" \"$line\" > /workspace/native-controls.txt' 'sleep 20' > /tmp/openborg-input.sh; nohup xfce4-terminal --disable-server --maximize --title OpenBorgInput --command '/bin/sh /tmp/openborg-input.sh' >/tmp/openborg-input.log 2>&1 &")

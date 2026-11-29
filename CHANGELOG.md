@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added terminal reconnect and verified desktop and terminal reconnect in the native client test.
 - Added native Linux ARM64 installation and sandboxed Chromium checks to the release rehearsal.
 - Pinned the base, database, and ingress container images by digest.
 - Added a real OpenBao TLS test for scoped KV reads and secret rotation.
