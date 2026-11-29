@@ -10,7 +10,7 @@ Run `bin/openborg install` from a checkout with Docker and Compose. It creates a
 
 In the web workspace, open **Desktop app** to find the latest published set of installers and its `SHA256SUMS`. Choose the `.dmg` for Apple Silicon or Intel Macs, the amd64 `.deb` for Debian or Ubuntu, or the x64 Windows `.exe`. The macOS preview is ad-hoc signed and the Windows preview is unsigned, so installation may require an operating-system approval. [GitHub Releases](https://github.com/ktamas77/openborg/releases)
 
-Launch the app, enter your server's HTTPS address or the local Docker URL (`http://localhost:4080`), and sign in with your owner password. Close the workspace window to return to the launcher and connect to another server. Use a regular browser for passkey sign-in or access gateways that redirect to a different sign-in origin while the preview's platform support is being verified.
+Launch the app, enter your server's HTTPS address or the local Docker URL (`http://localhost:4080`), and sign in with your owner password. The desktop app supports passkey selection for compatible authenticators. Use a browser for platform passkeys while native keychain support is being verified, and for access gateways that redirect to another sign-in origin. Close the workspace window to return to the launcher and connect to another server.
 
 To run the desktop client from source, use `npm --prefix apps/desktop ci` followed by `npm --prefix apps/desktop start`. Run `npm --prefix apps/desktop run package` to build an installer for the current platform.
 

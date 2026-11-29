@@ -1,6 +1,6 @@
 'use strict'
 
-const { app, BrowserWindow, ipcMain, session } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, session } = require('electron')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { parseServer, sameOrigin } = require('./server.cjs')
@@ -52,7 +52,28 @@ ipcMain.handle('openborg:connect', async (event, input) => {
   workspace = window
   window.on('page-title-updated', event => event.preventDefault())
   restrictNavigation(window.webContents, destination => sameOrigin(destination, url.origin))
+  async function selectPasskey(_event, { frame, relyingPartyId, accounts }, select) {
+    let credentialId
+    try {
+      if (window.isDestroyed() || !frame || frame !== window.webContents.mainFrame
+          || !sameOrigin(frame.url, url.origin) || relyingPartyId !== url.hostname || !accounts.length) return
+      if (accounts.length === 1) {
+        credentialId = accounts[0].credentialId
+      } else {
+        const { response } = await dialog.showMessageBox(window, {
+          title: 'Choose a passkey', message: 'Sign in to ' + url.host,
+          buttons: [...accounts.map(account => account.displayName || account.name || 'Passkey'), 'Cancel'],
+          defaultId: accounts.length, cancelId: accounts.length, noLink: true,
+        }).catch(() => ({ response: accounts.length }))
+        credentialId = accounts[response]?.credentialId
+      }
+    } finally {
+      select(credentialId)
+    }
+  }
+  storage.on('select-webauthn-account', selectPasskey)
   window.once('closed', () => {
+    storage.off('select-webauthn-account', selectPasskey)
     workspace = undefined
     launcher?.show()
   })
