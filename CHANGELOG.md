@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fail backups when Docker cannot list volumes, and roll back newly created volumes after a reported restore failure.
 - Added manual web exports of agent state and global settings.
 - Connected individual agents to Slack channels, with allowed-member mentions and threaded replies.
 - Prevented concurrent API and dispatcher startup from rerunning a completed database migration.
