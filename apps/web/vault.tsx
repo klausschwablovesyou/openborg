@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { cloudServices, isCloudKind } from '../control/cloud-kinds.ts'
+import { googleServices, isGoogleKind } from '../control/google-kinds.ts'
+import { isServiceKind } from '../control/service-kinds.ts'
 
 const labels = {
   github_app: 'GitHub App',
@@ -7,6 +9,13 @@ const labels = {
   digitalocean: cloudServices.digitalocean.name,
   cloudflare: cloudServices.cloudflare.name,
   new_relic: cloudServices.new_relic.name,
+  gmail: googleServices.gmail.name,
+  google_sheets: googleServices.google_sheets.name,
+  google_drive: googleServices.google_drive.name,
+  google_calendar: googleServices.google_calendar.name,
+  google_analytics: googleServices.google_analytics.name,
+  google_adsense: googleServices.google_adsense.name,
+  google_search_console: googleServices.google_search_console.name,
   api_key: 'API key',
   website_login: 'Website login',
   ssh_key: 'SSH key',
@@ -36,6 +45,7 @@ export function Vault({ agents, close, request }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const cloud = isCloudKind(kind) ? cloudServices[kind] : undefined
+  const google = isGoogleKind(kind) ? googleServices[kind] : undefined
   const refresh = async () => setVault(await request<Vault>('/vault'))
   useEffect(() => {
     dialog.current?.showModal()
@@ -72,6 +82,12 @@ export function Vault({ agents, close, request }: {
         resources: get('resources').split(/[\s,]+/).filter(Boolean), region: get('region') || 'US',
         ...(doppler ? { doppler } : { token: get('cloudToken') }),
       },
+    } : google ? {
+      google: {
+        clientId: get('googleClientId'), clientSecret: get('googleClientSecret'), refreshToken: get('googleRefreshToken'),
+        resources: get('resources').split(/\r?\n/).map(value => value.trim()).filter(Boolean),
+        allowModelProcessing: form.has('googleModelConsent'),
+      },
     } : { value: get('value') }
     void update(async () => {
       await request('/vault', { name: get('name'), kind, ...data })
@@ -102,6 +118,14 @@ export function Vault({ agents, close, request }: {
             <label className="checkbox-label"><input type="checkbox" name="notifications" />Allow automation notifications</label>
           </>}
           {cloud && <label>{cloud.resource}<textarea name="resources" placeholder={cloud.example} rows={2} required /></label>}
+          {google && <>
+            <label>{google.resource}<textarea name="resources" placeholder={google.example} rows={2} required /></label>
+            <p>Enter one resource per line. Use a Google OAuth client with the <code>{google.scope}</code> scope.</p>
+            <label>OAuth client ID<input name="googleClientId" maxLength={230} required /></label>
+            <label>OAuth client secret<input type="password" name="googleClientSecret" autoComplete="off" maxLength={500} required /></label>
+            <label>Refresh token<input type="password" name="googleRefreshToken" autoComplete="off" maxLength={2500} required /></label>
+            <label className="checkbox-label"><input type="checkbox" name="googleModelConsent" required />Allow granted agents’ model providers to process data from these resources for my tasks</label>
+          </>}
           {kind === 'new_relic' && <label>Region<select name="region"><option value="US">US</option><option value="EU">EU</option></select></label>}
           {kind === 'github_app' || kind === 'slack_bot' || cloud ? <>
             <label>Secret source<select value={source} onChange={event => setSource(event.target.value as 'vault' | 'doppler')}>
@@ -116,7 +140,7 @@ export function Vault({ agents, close, request }: {
               ? <label>App private key<textarea name="privateKey" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>
               : kind === 'slack_bot' ? <label>Slack bot token<input type="password" name="botToken" autoComplete="off" maxLength={404} required /></label>
               : <label>API token<input type="password" name="cloudToken" autoComplete="off" maxLength={500} required /></label>}
-          </> : <label>Secret value<textarea name="value" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>}
+          </> : !google && <label>Secret value<textarea name="value" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>}
           <div className="actions"><button type="button" onClick={() => setAdding(false)}>Cancel</button><button className="primary" disabled={busy}>Save credential</button></div>
         </form>}
         {vault.credentials.length ? <ul className="vault-records">{vault.credentials.map(item => <li key={item.id}>
@@ -130,7 +154,7 @@ export function Vault({ agents, close, request }: {
           {item.metadata.repositories?.length ? <p>{item.metadata.repositories.join(', ')}</p> : null}
           {item.metadata.channels?.length ? <p>{item.metadata.channels.join(', ')}</p> : null}
           {item.metadata.resources?.length ? <p>{item.metadata.resources.join(', ')}</p> : null}
-          {(item.kind === 'github_app' || isCloudKind(item.kind)) && !item.revoked_at && <div><button disabled={busy} onClick={() => {
+          {(item.kind === 'github_app' || isServiceKind(item.kind)) && !item.revoked_at && <div><button disabled={busy} onClick={() => {
             setVerified('')
             void update(async () => {
               await request('/vault/' + item.id + '/test', {})

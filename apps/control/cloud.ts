@@ -15,10 +15,6 @@ export const cloudConnection = z.object({
 ]))
 
 export type CloudConnection = z.infer<typeof cloudConnection>
-export const cloudRequest = z.object({
-  connection: z.uuid(), resource: z.string().max(32), operation: z.string().max(20),
-})
-
 export function validCloudResource(kind: CloudKind, id: string) {
   if (kind === 'cloudflare') return zoneId.test(id)
   return numericId.test(id) && (kind !== 'new_relic' || Number(id) <= 2147483647)

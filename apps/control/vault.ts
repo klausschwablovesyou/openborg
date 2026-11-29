@@ -7,10 +7,14 @@ import { RuntimeError } from './runtime.ts'
 import { credentialKinds, seal, unseal, vaultKey, type CredentialKind } from './vault-crypto.ts'
 import { slackConnection, slackHistory, slackRequest, type SlackConnection } from './slack.ts'
 import { githubConnection, githubRead, githubRequest, resolvedGitHubApp, validateGitHubKey } from './github.ts'
-import { cloudConnection, cloudRead, cloudRequest, validCloudResource } from './cloud.ts'
-import { cloudKinds, cloudServices, isCloudKind, type CloudKind } from './cloud-kinds.ts'
+import { cloudConnection, cloudRead, validCloudResource } from './cloud.ts'
+import { isCloudKind } from './cloud-kinds.ts'
+import { googleConnection, googleRead, validGoogleResource } from './google.ts'
+import { isGoogleKind } from './google-kinds.ts'
+import { serviceKinds, services, isServiceKind, type ServiceKind } from './service-kinds.ts'
 
 const idSchema = z.uuid()
+const serviceReadRequest = z.object({ connection: z.uuid(), resource: z.string().max(240), operation: z.string().max(24) })
 const key = vaultKey()
 
 function requireKey() {
@@ -53,19 +57,23 @@ export function vault(app: FastifyInstance) {
   })
   app.post('/api/vault', async (request, reply) => {
     const encryption = requireKey()
-    const { name, kind, value, connection, slack, cloud } = z.object({
+    const { name, kind, value, connection, slack, cloud, google } = z.object({
       name: z.string().trim().min(1).max(80),
       kind: z.enum(credentialKinds),
       value: z.string().min(1).max(12000).optional(),
       connection: githubConnection.optional(),
       slack: slackConnection.optional(),
       cloud: cloudConnection.optional(),
+      google: googleConnection.extend({ allowModelProcessing: z.literal(true) }).optional(),
     }).parse(request.body)
-    if (kind === 'github_app' ? !connection : kind === 'slack_bot' ? !slack : isCloudKind(kind) ? !cloud : !value) {
+    if (kind === 'github_app' ? !connection : kind === 'slack_bot' ? !slack : isCloudKind(kind) ? !cloud : isGoogleKind(kind) ? !google : !value) {
       throw new RuntimeError(400, 'Fill in the credential fields')
     }
     if (isCloudKind(kind) && cloud?.resources.some(id => !validCloudResource(kind, id))) {
-      throw new RuntimeError(400, 'Check the resource IDs for ' + cloudServices[kind].name)
+      throw new RuntimeError(400, 'Check the resource IDs for ' + services[kind].name)
+    }
+    if (isGoogleKind(kind) && google?.resources.some(id => !validGoogleResource(kind, id))) {
+      throw new RuntimeError(400, 'Check the resource IDs or ranges for ' + services[kind].name)
     }
     if (connection?.privateKey && kind === 'github_app') {
       try { validateGitHubKey(connection.privateKey) }
@@ -75,13 +83,15 @@ export function vault(app: FastifyInstance) {
     const github = kind === 'github_app' ? connection : undefined
     const slackBot = kind === 'slack_bot' ? slack : undefined
     const cloudToken = isCloudKind(kind) ? cloud : undefined
-    const brokered = github ?? slackBot ?? cloudToken
+    const googleOAuth = isGoogleKind(kind) ? google : undefined
+    const brokered = github ?? slackBot ?? cloudToken ?? googleOAuth
     await transaction(async client => {
       await client.query('INSERT INTO vault_credentials (id, name, kind, sealed, metadata) VALUES ($1,$2,$3,$4,$5)', [
         id, name, kind, seal(encryption, id, kind, brokered ? JSON.stringify(brokered) : value!),
         github ? { repositories: github.repositories, source: github.doppler ? 'doppler' : 'vault' }
           : slackBot ? { channels: slackBot.channels, source: slackBot.doppler ? 'doppler' : 'vault', notifications: slackBot.notifications }
-          : cloudToken ? { resources: cloudToken.resources, source: cloudToken.doppler ? 'doppler' : 'vault' } : {},
+          : cloudToken ? { resources: cloudToken.resources, source: cloudToken.doppler ? 'doppler' : 'vault' }
+          : googleOAuth ? { resources: googleOAuth.resources, source: 'vault', allowModelProcessing: true } : {},
       ])
       await audit(client, 'created', id)
     })
@@ -107,7 +117,7 @@ export function vault(app: FastifyInstance) {
     const encryption = requireKey()
     const id = idSchema.parse(request.params.id)
     const { rows: [item] } = await db.query<{ kind: CredentialKind; sealed: Buffer }>(
-      'SELECT kind, sealed FROM vault_credentials WHERE id = $1 AND kind = ANY($2) AND revoked_at IS NULL', [id, ['github_app', ...cloudKinds]],
+      'SELECT kind, sealed FROM vault_credentials WHERE id = $1 AND kind = ANY($2) AND revoked_at IS NULL', [id, ['github_app', ...serviceKinds]],
     )
     if (!item) throw new RuntimeError(404, 'Connection unavailable')
     const signal = AbortSignal.timeout(15000)
@@ -115,7 +125,10 @@ export function vault(app: FastifyInstance) {
       const secret = JSON.parse(unseal(encryption, id, item.kind, item.sealed))
       if (isCloudKind(item.kind)) {
         const connection = cloudConnection.parse(secret)
-        await cloudRead(item.kind, connection, connection.resources[0], cloudServices[item.kind].operations[0], signal)
+        await cloudRead(item.kind, connection, connection.resources[0], services[item.kind].operations[0], signal)
+      } else if (isGoogleKind(item.kind)) {
+        const connection = googleConnection.parse(secret)
+        await googleRead(item.kind, connection, connection.resources[0], services[item.kind].operations[0], signal)
       } else {
         const github = await resolvedGitHubApp(githubConnection.parse(secret), signal)
         await githubRead(github, { connection: id, repository: github.repositories[0], operation: 'repository' }, signal)
@@ -141,40 +154,44 @@ export function vault(app: FastifyInstance) {
   })
 }
 
-export async function cloudConnections(agent: string) {
+export async function serviceConnections(agent: string) {
   if (!key) return []
-  const { rows } = await db.query<{ id: string; name: string; kind: CloudKind; resources: string[] }>(`
+  const { rows } = await db.query<{ id: string; name: string; kind: ServiceKind; resources: string[] }>(`
     SELECT c.id, c.name, c.kind, c.metadata -> 'resources' AS resources
     FROM vault_credentials c JOIN vault_grants g ON g.credential_id = c.id
     WHERE c.kind = ANY($2) AND c.revoked_at IS NULL AND g.agent_id = $1
-  `, [agent, cloudKinds])
+  `, [agent, serviceKinds])
   return rows
 }
 
-export async function useCloud(kind: CloudKind, agent: string, input: unknown, signal: AbortSignal) {
-  const args = cloudRequest.safeParse(input)
+export async function useService(kind: ServiceKind, agent: string, input: unknown, signal: AbortSignal) {
+  const args = serviceReadRequest.safeParse(input)
   if (!key || !args.success) return { text: 'Select a granted connection, resource ID, and read operation' }
   const { connection, resource, operation } = args.data
-  const { rows: [record] } = await db.query<{ sealed: Buffer; allowed: boolean }>(`
-    SELECT c.sealed, (g.agent_id IS NOT NULL AND c.revoked_at IS NULL) AS allowed
+  const { rows: [record] } = await db.query<{ sealed: Buffer; allowed: boolean; resources: string[] }>(`
+    SELECT c.sealed, (g.agent_id IS NOT NULL AND c.revoked_at IS NULL) AS allowed, c.metadata -> 'resources' AS resources
     FROM vault_credentials c LEFT JOIN vault_grants g ON g.credential_id = c.id AND g.agent_id = $2
     WHERE c.id = $1 AND c.kind = $3
   `, [connection, agent, kind])
   if (!record) return { text: 'Connection unavailable' }
-  const operations: readonly string[] = cloudServices[kind].operations
-  const detail = validCloudResource(kind, resource) && operations.includes(operation) ? operation + ' ' + resource : undefined
+  const operations: readonly string[] = services[kind].operations
+  const valid = isCloudKind(kind) ? validCloudResource(kind, resource) : validGoogleResource(kind, resource)
+  const detail = valid && operations.includes(operation) ? operation + ' ' + resource : undefined
   try {
-    const config = record.allowed && cloudConnection.parse(JSON.parse(unseal(key, connection, kind, record.sealed)))
-    if (!detail || !config || !config.resources.includes(resource)) {
+    if (!detail || !record.allowed || !record.resources.includes(resource)) {
       await audit(db, 'denied', connection, agent, detail)
       return { text: 'Connection, resource, or operation unavailable' }
     }
-    const text = await cloudRead(kind, config, resource, operation, AbortSignal.any([signal, AbortSignal.timeout(15_000)]))
+    const secret = JSON.parse(unseal(key, connection, kind, record.sealed))
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+    const text = isCloudKind(kind)
+      ? await cloudRead(kind, cloudConnection.parse(secret), resource, operation, limit)
+      : await googleRead(kind, googleConnection.parse(secret), resource, operation, limit)
     await audit(db, 'used', connection, agent, detail)
     return { text }
   } catch {
     await audit(db, 'failed', connection, agent, detail)
-    return { text: cloudServices[kind].name + ' request failed. Check token and resource permissions.' }
+    return { text: services[kind].name + ' request failed. Check the credential and resource permissions.' }
   }
 }
 

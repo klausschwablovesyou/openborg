@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.13.0
+
+- Added OAuth-backed, read-only connectors for Gmail, Sheets, Drive, Calendar, Google Analytics, AdSense, and Search Console, with per-agent grants and bounded resource reads.
+
 ## 0.12.0
 
 - Added scoped DigitalOcean Droplet, Cloudflare zone, and New Relic transaction monitoring connectors in the vault, with Doppler references and audit events.

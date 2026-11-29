@@ -100,13 +100,13 @@ First-class integrations use provider APIs through typed, provider-specific oper
 | DigitalOcean | Read metadata and CPU counters for selected Droplets. Cloud provisioning uses the operator's CLI identity separately. [Monitoring API](https://docs.digitalocean.com/products/monitoring/reference/api/) |
 | Cloudflare | Read metadata for selected zones with a zone-scoped token. Traffic analytics are planned. [API tokens](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) · [Analytics API](https://developers.cloudflare.com/analytics/graphql-api/) |
 | New Relic | Run a fixed, last-hour APM query against selected accounts via NerdGraph. [NerdGraph NRQL](https://docs.newrelic.com/docs/apis/nerdgraph/examples/nerdgraph-nrql-tutorial/) |
-| Google Analytics | Read GA4 reports for selected properties. [Analytics Data API](https://developers.google.com/analytics/devguides/reporting/data/v1/basics) |
-| Google AdSense | Read account and earnings reports. [AdSense Management API](https://developers.google.com/adsense/management/reference/rest/) |
-| Google Search Console | Read Search Analytics and inspect URLs for granted properties. [Search Console API](https://developers.google.com/webmaster-tools/v1/api_reference_index) |
-| Gmail | Search and read approved mail, prepare drafts, and send only under an explicit outbound policy. [Gmail OAuth scopes](https://developers.google.com/workspace/gmail/api/auth/scopes) |
-| Google Sheets | Read named spreadsheets and update granted ranges with write permission. [Sheets OAuth scopes](https://developers.google.com/workspace/sheets/api/scopes) |
-| Google Drive | List or read selected files and folders within the granted scope. Prefer per-file access where the workflow permits. [Drive OAuth scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) |
-| Google Calendar | Read availability and events on selected calendars. Grant event creation separately. [Calendar OAuth scopes](https://developers.google.com/workspace/calendar/api/auth) |
+| Google Analytics | Read a fixed GA4 traffic report for selected properties. [Analytics Data API](https://developers.google.com/analytics/devguides/reporting/data/v1/basics) |
+| Google AdSense | Read an estimated earnings report for selected accounts. [AdSense Management API](https://developers.google.com/adsense/management/reference/rest/) |
+| Google Search Console | Read aggregate Search Analytics for granted properties. URL inspection is planned. [Search Console API](https://developers.google.com/webmaster-tools/v1/api_reference_index) |
+| Gmail | Read recent subjects and snippets from selected label IDs. Drafting and approved outbound send are planned. [Gmail OAuth scopes](https://developers.google.com/workspace/gmail/api/auth/scopes) |
+| Google Sheets | Read selected small ranges. Separately granted writes are planned. [Sheets OAuth scopes](https://developers.google.com/workspace/sheets/api/scopes) |
+| Google Drive | List the immediate children of selected folders. Scoped file reads are planned. [Drive OAuth scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) |
+| Google Calendar | Read upcoming events on selected calendars. Availability and explicitly approved event creation are planned. [Calendar OAuth scopes](https://developers.google.com/workspace/calendar/api/auth) |
 | Slack | The bot connector reads recent messages from granted channels. Automations can send plain status messages through a separately enabled and scoped outbox. General agent-authored writes remain planned. [Slack OAuth](https://docs.slack.dev/authentication/installing-with-oauth/) · [Posting API](https://docs.slack.dev/reference/methods/chat.postMessage/) |
 
 Use per-integration OAuth scopes and resource restrictions. Validate Google OAuth client setup, consent, and applicable verification or restricted-scope requirements for self-hosting operators before declaring support. Put external sends, sharing, and writes behind explicit policy. Connector output is untrusted content.

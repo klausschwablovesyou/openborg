@@ -28,6 +28,26 @@ Add the credential type in **Vault**, enter its allowed resource IDs, and choose
 | Cloudflare | Enter 32-character zone IDs. Use a token with zone read access on the selected zones. Agents can read name, type, and status. [Zone API](https://developers.cloudflare.com/api/resources/zones/methods/get/) |
 | New Relic | Enter account IDs, choose US or EU, and use a NerdGraph user key whose account permissions allow reading data. The connector queries one hour of APM transaction count, error percentage, and average duration. [NerdGraph NRQL](https://docs.newrelic.com/docs/apis/nerdgraph/examples/nerdgraph-nrql-tutorial/) |
 
+## Google connectors
+
+Enable the relevant API in your Google Cloud project. Configure its OAuth consent screen, create a web OAuth client, and acquire a refresh token for the single read scope listed below. Google's OAuth Playground can exchange the authorization code with **Use your own OAuth credentials** enabled. Temporarily register `https://developers.google.com/oauthplayground` as a redirect URI on that client. Choose the permitted Google account, authorize the scope and exchange the code for tokens. External apps in Google’s Testing state can have seven-day refresh tokens. Follow Google Workspace administrator and verification requirements for your client. [Google credentials](https://developers.google.com/workspace/guides/create-credentials) · [OAuth Playground instructions](https://developers.google.com/search-ads/reporting/concepts/oauth-playground) · [Google OAuth app states](https://developers.google.com/identity/protocols/oauth2/production-readiness/overview)
+
+In **Vault**, choose the service and enter the client ID, client secret, refresh token, and allowed resources. Confirm model processing only for an agent and provider that you trust with the selected data. Use **Test connection** and grant access to the agents that need it. To disconnect, revoke the credential in Vault. Use the Google Account security settings to revoke upstream OAuth access too.
+
+Scopes in this table use the `https://www.googleapis.com/auth/` prefix.
+
+| Service | Scope | Read operation |
+| --- | --- | --- |
+| Gmail | `gmail.readonly` | Up to five recent messages from an allowed label ID, with sender, subject, date, and snippet. |
+| Google Sheets | `spreadsheets.readonly` | Exact ranges such as `spreadsheetId\|Sheet1!A1:F20`, up to 25 rows and 12 columns. |
+| Google Drive | `drive.metadata.readonly` | Up to 20 immediate children of an allowed folder ID, with names and file metadata. |
+| Google Calendar | `calendar.events.readonly` | Up to 20 events in the next seven days of an allowed calendar ID. Use `primary` for the connected account’s main calendar. |
+| Google Analytics | `analytics.readonly` | Active users, sessions, and page views for a GA4 property ID over the last seven complete days. |
+| Google AdSense | `adsense.readonly` | Estimated earnings in USD for a `pub-` account over the last seven complete days. |
+| Google Search Console | `webmasters.readonly` | Clicks, impressions, click-through rate and position for a registered property over a recent seven-day window ending three days ago. |
+
+The use of information received from Google Workspace scopes will adhere to the Google Workspace User Data and Developer Policy, including the Limited Use requirements. Keep data in authorized task results and avoid using it for training or unrelated transfers. [Google Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)
+
 ## Provision a VM
 
 Sign in to your cloud CLI and choose the public DNS hostname you will use. The deploy command uses the current checkout's commit, or the exact 40-character Git commit in `OPENBORG_REF`. The commit must be published in the OpenBorg repository.

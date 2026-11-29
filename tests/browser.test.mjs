@@ -59,6 +59,22 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByRole('button', { name: 'New automation' }).waitFor()
   await page.getByRole('button', { name: 'Close', exact: true }).click()
 
+  await page.getByRole('button', { name: 'Vault', exact: true }).click()
+  const vault = page.getByRole('dialog', { name: 'Vault', exact: true })
+  await vault.getByRole('button', { name: 'Add credential' }).click()
+  await vault.getByLabel('Credential type').selectOption('google_sheets')
+  await vault.getByLabel('Name', { exact: true }).fill('CI Google Sheets')
+  await vault.getByLabel('Spreadsheet IDs and ranges').fill('sheet_fixture|Sheet1!A1:D5')
+  await vault.getByLabel('OAuth client ID').fill('test-client-id.apps.googleusercontent.com')
+  await vault.getByLabel('OAuth client secret').fill('test-client-secret')
+  await vault.getByLabel('Refresh token').fill('private-test-refresh-token')
+  await vault.getByRole('checkbox', { name: /Allow granted agents/ }).check()
+  await vault.getByRole('button', { name: 'Save credential' }).click()
+  await vault.getByRole('heading', { name: 'CI Google Sheets' }).waitFor()
+  const records = await page.request.get(origin + '/api/vault')
+  assert.doesNotMatch(await records.text(), /private-test-refresh-token/)
+  await vault.getByRole('button', { name: 'Close', exact: true }).click()
+
   const agents = page.getByRole('navigation', { name: 'Agents' })
   async function boot(name) {
     await page.getByRole('button', { name: 'Create agent', exact: true }).first().click()
