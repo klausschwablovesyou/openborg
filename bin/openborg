@@ -40,7 +40,7 @@ deploy() {
   local ref=${OPENBORG_REF:-$(git rev-parse HEAD)}
   [[ "$ref" =~ ^[a-f0-9]{40}$ ]] || fail 'OPENBORG_REF must be a published Git commit hash.'
   need openssl
-  local hash name userdata ip id matched ssh_user
+  local hash name userdata ip id matched ssh_user state
   hash=$(printf '%s' "$domain" | openssl dgst -sha256 | awk '{print substr($NF,1,12)}')
   name="openborg-$hash"
   userdata=$(mktemp "${TMPDIR:-/tmp}/openborg-init.XXXXXX")
@@ -59,9 +59,16 @@ deploy() {
     need doctl
     local ssh_key=${DO_SSH_KEY:?Set DO_SSH_KEY to a DigitalOcean SSH key ID or fingerprint}
     ssh_user=root
-    matched=$(doctl compute droplet list --tag-name openborg --format Name,PublicIPv4 --no-header | awk -v target="$name" '$1==target {print $2}')
+    matched=$(doctl compute droplet list --tag-name openborg --format ID,Name,Status,PublicIPv4 --no-header |
+      awk -v target="$name" '$2==target {print $1, $3, $4}')
     [[ "$matched" != *$'\n'* ]] || fail 'Several OpenBorg droplets have this name.'
-    if [[ -n "$matched" ]]; then ip=$matched
+    if [[ -n "$matched" ]]; then
+      read -r id state ip <<< "$matched"
+      case "$state" in
+        off) doctl compute droplet-action power-on "$id" --wait >/dev/null ;;
+        active) ;;
+        *) fail "Existing OpenBorg Droplet $id is $state. Check it before retrying." ;;
+      esac
     else
       ip=$(doctl compute droplet create "$name" --region "${DO_REGION:-nyc3}" --size "${DO_SIZE:-s-2vcpu-4gb}" \
         --image ubuntu-24-04-x64 --tag-name openborg --ssh-keys "$ssh_key" --user-data-file "$userdata" \
@@ -74,9 +81,17 @@ deploy() {
     ssh_user=ubuntu
     local ami
     matched=$(aws ec2 describe-instances --region "$region" --filters "Name=tag:Name,Values=$name" \
-      'Name=instance-state-name,Values=pending,running,stopping,stopped' --query 'Reservations[].Instances[].InstanceId' --output text)
-    [[ "$matched" != *$'\t'* && "$matched" != *$'\n'* ]] || fail 'Several OpenBorg EC2 instances have this name.'
-    if [[ -n "$matched" && "$matched" != None ]]; then id=$matched
+      'Name=tag:Application,Values=OpenBorg' 'Name=instance-state-name,Values=pending,running,stopping,stopped' \
+      --query 'Reservations[].Instances[].[InstanceId, State.Name]' --output text)
+    [[ "$matched" != *$'\n'* ]] || fail 'Several OpenBorg EC2 instances have this name.'
+    if [[ -n "$matched" && "$matched" != None ]]; then
+      read -r id state <<< "$matched"
+      if [[ "$state" == stopping ]]; then
+        aws ec2 wait instance-stopped --region "$region" --instance-ids "$id"
+      fi
+      if [[ "$state" == stopped || "$state" == stopping ]]; then
+        aws ec2 start-instances --region "$region" --instance-ids "$id" >/dev/null
+      fi
     else
       ami=$(aws ssm get-parameter --region "$region" --name /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
         --query Parameter.Value --output text)

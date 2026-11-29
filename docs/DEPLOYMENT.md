@@ -123,7 +123,7 @@ Sign in to your cloud CLI and choose the public DNS hostname you will use. The d
 DO_SSH_KEY=your-digitalocean-key-id bin/openborg deploy droplet agents.example.com
 ```
 
-Set `DO_REGION` or `DO_SIZE` to change the default region or instance size. Re-running the command with the same hostname reuses the matching OpenBorg-tagged VM. [DigitalOcean CLI](https://docs.digitalocean.com/reference/doctl/reference/compute/droplet/create/)
+Set `DO_REGION` or `DO_SIZE` to change the default region or instance size. Re-running the command with the same hostname reuses the matching OpenBorg-tagged VM and powers it on if it is off. If a matching Droplet is still provisioning, wait for it and retry. [DigitalOcean CLI](https://docs.digitalocean.com/reference/doctl/reference/compute/droplet/create/)
 
 ```sh
 AWS_REGION=your-region AWS_SUBNET_ID=subnet-example \
@@ -131,7 +131,7 @@ AWS_REGION=your-region AWS_SUBNET_ID=subnet-example \
   bin/openborg deploy ec2 agents.example.com
 ```
 
-Use a public subnet and security group that allow ports 80 and 443 and scope SSH ingress to your operator network. Set `AWS_INSTANCE_TYPE` to choose another amd64 instance type. EC2 uses Ubuntu's published AMI, IMDSv2, and a 50 GB encrypted root disk. [AWS CLI](https://docs.aws.amazon.com/cli/latest/reference/ec2/run-instances.html) · [Ubuntu AMIs](https://ubuntu.com/aws/docs/aws-how-to/instances/find-ubuntu-images/)
+Use a public subnet and security group that allow ports 80 and 443 and scope SSH ingress to your operator network. Set `AWS_INSTANCE_TYPE` to choose another amd64 instance type. EC2 uses Ubuntu's published AMI, IMDSv2, and a 50 GB encrypted root disk. Re-running the command finds the matching OpenBorg-tagged instance and starts it if it is stopped. Check the printed IP before pointing DNS to a restarted instance. [AWS CLI](https://docs.aws.amazon.com/cli/latest/reference/ec2/run-instances.html) · [Ubuntu AMIs](https://ubuntu.com/aws/docs/aws-how-to/instances/find-ubuntu-images/)
 
 Point DNS at the printed IP. On the VM use `sudo cloud-init status --wait` to check first boot. The generated owner password and deployment settings are in `/opt/openborg/.env`. Add model API keys there through SSH and recreate the dispatcher when you want live models. Cloud-init contains the hostname and commit only.
 

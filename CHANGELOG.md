@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed repeat deployment to avoid duplicate Droplets during provisioning and start matching stopped Droplet and EC2 hosts.
 - Added a noindex header to the private workspace and its sign-in page.
 - Added a Windows installer check that installs the package and opens the workspace.
 - Added release checks for interrupted emergency stops and authenticated desktop streaming through the HTTPS deployment proxy.
