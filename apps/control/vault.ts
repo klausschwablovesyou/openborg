@@ -283,19 +283,21 @@ export async function useGitHub(agent: string, input: unknown, signal: AbortSign
     await audit(db, 'denied', request.connection, agent, request.operation)
     return { text: 'GitHub connection unavailable' }
   }
+  let failureDetail: string = request.operation
   try {
     const connection = githubConnection.parse(JSON.parse(unseal(key, request.connection, item.kind, item.sealed)))
     if (!connection.repositories.includes(request.repository)) {
       await audit(db, 'denied', request.connection, agent, request.operation)
       return { text: 'Repository outside the connection grant' }
     }
+    failureDetail = detail
     const limit = AbortSignal.any([signal, AbortSignal.timeout(15000)])
     const github = await resolvedGitHubApp(connection, limit)
     const text = await githubRead(github, request, limit)
     await audit(db, 'used', request.connection, agent, detail)
     return { text }
   } catch {
-    await audit(db, 'failed', request.connection, agent, request.operation)
+    await audit(db, 'failed', request.connection, agent, failureDetail)
     return { text: 'GitHub request failed. Check the installation and its permissions.' }
   }
 }
