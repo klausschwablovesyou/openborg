@@ -33,3 +33,9 @@ test('uses reported xAI cost at USD micro precision and keeps missing costs sepa
   assert.equal(reported.estimatedMicros, 3776)
   assert.deepEqual(reported.rate, { billedUsdTicks: 37756000 })
 })
+
+test('prices Gemini at the scheduled rate change', () => {
+  const gemini = { ...usage, model: 'gemini-3.8-flash', output: 32 }
+  assert.equal(summarizeUsage('gemini', gemini, new Date('2026-12-31T23:59:59Z')).estimatedMicros, 198)
+  assert.equal(summarizeUsage('gemini', gemini, new Date('2027-01-01T00:00:00Z')).estimatedMicros, 396)
+})

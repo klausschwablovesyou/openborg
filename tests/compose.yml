@@ -10,6 +10,7 @@ services:
     volumes:
       - ./tests/claude-fixture.mjs:/fixture.mjs:ro
       - ./tests/openai-fixture.mjs:/openai-fixture.mjs:ro
+      - ./tests/gemini-fixture.mjs:/gemini-fixture.mjs:ro
   dispatcher:
     environment:
       ANTHROPIC_API_KEY: test-only
@@ -18,6 +19,8 @@ services:
       OPENAI_BASE_URL: http://claude-fixture:8080/v1
       XAI_API_KEY: test-only
       XAI_BASE_URL: http://claude-fixture:8080/v1
+      GEMINI_API_KEY: test-only
+      GEMINI_BASE_URL: http://claude-fixture:8080
     depends_on:
       claude-fixture:
         condition: service_started

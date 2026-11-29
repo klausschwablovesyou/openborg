@@ -1,14 +1,17 @@
 import { createServer } from 'node:http'
 import { openaiFixture } from './openai-fixture.mjs'
+import { geminiFixture } from './gemini-fixture.mjs'
 
 function call(id, name, input) {
   return { type: 'tool_use', id, name, input }
 }
 createServer(async (request, response) => {
-  if (!['/v1/messages', '/v1/responses'].includes(request.url)) return response.writeHead(404).end()
+  const gemini = request.url.startsWith('/v1/models/gemini-3.8-flash:streamGenerateContent?')
+  if (!gemini && !['/v1/messages', '/v1/responses'].includes(request.url)) return response.writeHead(404).end()
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
   const payload = JSON.parse(Buffer.concat(chunks).toString())
+  if (gemini) return geminiFixture(payload, response)
   if (request.url === '/v1/responses') return openaiFixture(payload, response)
   const { messages, model, tools } = payload
   const last = messages.at(-1).content

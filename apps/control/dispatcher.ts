@@ -1,6 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
+import { ApiError as GeminiAPIError } from '@google/genai'
+import { runGemini } from './gemini.ts'
 import { runClaude } from './claude.ts'
 import { runOpenAI, runXAI } from './openai.ts'
 import type { ToolResult } from './model-tools.ts'
@@ -19,7 +21,7 @@ type Run = {
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
 const concurrency = 2
-const runModel = { anthropic: runClaude, openai: runOpenAI, xai: runXAI }
+const runModel = { anthropic: runClaude, openai: runOpenAI, xai: runXAI, gemini: runGemini }
 const terminate = () => shutdown.abort()
 process.on('SIGTERM', terminate)
 process.on('SIGINT', terminate)
@@ -116,9 +118,9 @@ async function execute(run: Run) {
     } else {
       status = 'failed'
       error = signal.aborted ? 'The task timed out'
-        : failure instanceof Anthropic.APIError || failure instanceof OpenAI.APIError ? providerNames[run.provider] + ' API request failed' + (failure.status ? ' (HTTP ' + failure.status + ')' : '')
+        : failure instanceof Anthropic.APIError || failure instanceof OpenAI.APIError || failure instanceof GeminiAPIError ? providerNames[run.provider] + ' API request failed' + (failure.status ? ' (HTTP ' + failure.status + ')' : '')
         : failure instanceof RuntimeError ? failure.message
-        : failure instanceof Error && /^(Set (ANTHROPIC|OPENAI|XAI)|Claude reached|(OpenAI|xAI) (reached|did not complete))/.test(failure.message) ? failure.message
+        : failure instanceof Error && /^(Set (ANTHROPIC|OPENAI|XAI|GEMINI)|Claude reached|(OpenAI|xAI|Gemini) (reached|did not complete))/.test(failure.message) ? failure.message
         : 'The task could not complete'
     }
   } finally {

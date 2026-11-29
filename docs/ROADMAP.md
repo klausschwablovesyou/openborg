@@ -21,7 +21,7 @@ The first vertical slice is available through Docker Compose. The checklist belo
 ## 3. Multiple agents, profiles, and vault
 
 1. Add concurrent agents, per-agent settings and permissions, persisted memory, independent profiles and filesystem access with upload/download. Named profiles, safe profile switching, and manual run bindings are implemented. Automations bind to a profile explicitly.
-2. Anthropic, OpenAI, and xAI adapters are implemented. Add Gemini and OpenAI-compatible adapters. Exercise distinct live providers concurrently against two worker computers.
+2. Anthropic, OpenAI, xAI, and Gemini adapters are implemented. Add OpenAI-compatible endpoints and exercise distinct live providers concurrently against two worker computers.
 3. Profile → Billing records provider-reported tokens per call and shows per-agent and installation totals, filters, run detail, and estimated costs. Extend cancellation and retry accounting tests as durable retries are added.
 4. Encrypted storage, grants, revocation, and audit trails are implemented, with GitHub as the first brokered credential. Extend brokered use to provider keys, websites, SSH, environment variables and OAuth. Doppler references work for GitHub and Slack. Add broader connector support and a managed bootstrap-token rotation flow.
 

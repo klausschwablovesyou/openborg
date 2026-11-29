@@ -1,0 +1,67 @@
+import { GoogleGenAI, FinishReason, type Content, type Part, type GenerateContentResponseUsageMetadata } from '@google/genai'
+import { availableTools, systemPrompt, type ModelTurn } from './model-tools.ts'
+
+export async function runGemini(turn: ModelTurn) {
+  const api = new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY,
+    vertexai: false,
+    httpOptions: { baseUrl: process.env.GEMINI_BASE_URL, timeout: 60_000, retryOptions: { attempts: 1 } },
+  })
+  const contents: Content[] = turn.history.map(({ role, content }) => ({
+    role: role === 'assistant' ? 'model' : 'user', parts: [{ text: content }],
+  }))
+  const functionDeclarations = availableTools(turn).map(tool => ({
+    name: tool.name, description: tool.description, parametersJsonSchema: tool.input_schema,
+  }))
+  for (let round = 0; round < 12; round++) {
+    turn.signal.throwIfAborted()
+    await turn.beginCall(round)
+    const stream = await api.models.generateContentStream({
+      model: turn.model, contents,
+      config: {
+        abortSignal: turn.signal, systemInstruction: systemPrompt(turn), maxOutputTokens: 4096,
+        automaticFunctionCalling: { disable: true }, tools: [{ functionDeclarations }],
+      },
+    })
+    const parts: Part[] = []
+    let finish: FinishReason | undefined
+    let usage: GenerateContentResponseUsageMetadata | undefined
+    let model = turn.model
+    for await (const chunk of stream) {
+      const candidate = chunk.candidates?.[0]
+      finish = candidate?.finishReason ?? finish
+      usage = chunk.usageMetadata ?? usage
+      model = chunk.modelVersion ?? model
+      for (const part of candidate?.content?.parts ?? []) {
+        if (part.text && !part.thought) turn.output(part.text)
+        parts.push(part)
+      }
+    }
+    if (usage?.promptTokenCount !== undefined) {
+      const cached = usage.cachedContentTokenCount ?? 0
+      const reasoning = usage.thoughtsTokenCount ?? 0
+      await turn.reportUsage(round, {
+        model,
+        input: Math.max(0, usage.promptTokenCount - cached) + (usage.toolUsePromptTokenCount ?? 0),
+        output: (usage.candidatesTokenCount ?? 0) + reasoning,
+        cacheRead: cached, reasoning, cacheWrite5m: 0, cacheWrite1h: 0, cacheWriteUnclassified: 0,
+      })
+    }
+    if (finish !== FinishReason.STOP) throw new Error('Gemini did not complete the response')
+    const results: Part[] = []
+    for (const part of parts) {
+      const call = part.functionCall
+      if (!call?.name) continue
+      turn.signal.throwIfAborted()
+      const result = await turn.tool(call.name, call.args ?? {})
+      results.push({ functionResponse: {
+        name: call.name, id: call.id,
+        response: { output: result.text || (result.image ? { $ref: 'desktop.jpg' } : 'No output') },
+        parts: result.image ? [{ inlineData: { mimeType: 'image/jpeg', data: result.image, displayName: 'desktop.jpg' } }] : undefined,
+      } })
+    }
+    if (!results.length) return
+    contents.push({ role: 'model', parts }, { role: 'user', parts: results })
+  }
+  throw new Error('Gemini reached the task turn limit')
+}

@@ -1,7 +1,7 @@
 {
   "name": "openborg",
   "private": true,
-  "version": "0.9.0",
+  "version": "0.10.0",
   "type": "module",
   "scripts": {
     "build": "vite build apps/web",
@@ -15,6 +15,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "1.14.0",
     "@fastify/static": "11.0.0",
+    "@google/genai": "3.6.1",
     "@novnc/novnc": "1.7.0",
     "@simplewebauthn/browser": "14.0.0",
     "@simplewebauthn/server": "14.1.0",

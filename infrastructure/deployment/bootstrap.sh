@@ -37,7 +37,7 @@ if [[ ! -f .env ]]; then
     printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
     printf 'OPENBORG_VAULT_KEY=%s\n' "$(openssl rand -hex 32)"
     printf 'OPENBORG_DOMAIN=%s\nOPENBORG_ORIGIN=https://%s\n' "$OPENBORG_DOMAIN" "$OPENBORG_DOMAIN"
-    printf 'ANTHROPIC_API_KEY=\nOPENAI_API_KEY=\nXAI_API_KEY=\n'
+    printf 'ANTHROPIC_API_KEY=\nOPENAI_API_KEY=\nXAI_API_KEY=\nGEMINI_API_KEY=\n'
   } > .env)
 fi
 docker compose -f docker-compose.yml -f infrastructure/deployment/compose.tls.yml up --build -d --wait

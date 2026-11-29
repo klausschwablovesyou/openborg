@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.10.0
+
+- Added Google Gemini with streaming, multimodal desktop tool results, and estimated token costs for Gemini 3.8 Flash.
+
 ## 0.9.0
 
 - Added Grok through the xAI Responses API, with desktop image input, tool calls, and provider-reported request costs in Profile → Billing.

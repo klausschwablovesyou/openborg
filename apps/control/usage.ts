@@ -26,12 +26,14 @@ const standardRates: Record<Provider, Record<string, readonly [number, number, n
     'gpt-5.3-codex': [1.75, 14, 0.175],
   },
   xai: {},
+  gemini: { 'gemini-3.8-flash': [0.75, 3.75, 0.075] },
 }
 
-export function summarizeUsage(provider: Provider, usage: ProviderUsage) {
+export function summarizeUsage(provider: Provider, usage: ProviderUsage, now = new Date()) {
   const cacheWrite = Math.max(usage.cacheWriteUnclassified, usage.cacheWrite5m + usage.cacheWrite1h)
   const model = usage.model.replace(/-\d{4}-\d{2}-\d{2}$/, '')
-  const rates = standardRates[provider][model]
+  const rates = provider === 'gemini' && model === 'gemini-3.8-flash' && now >= new Date('2027-01-01')
+    ? [1.50, 7.50, 0.15] as const : standardRates[provider][model]
   const completePricing = rates && cacheWrite === usage.cacheWrite5m + usage.cacheWrite1h
   const billed = provider === 'xai' && usage.billedUsdTicks !== undefined &&
     Number.isSafeInteger(usage.billedUsdTicks) && usage.billedUsdTicks >= 0 ? usage.billedUsdTicks : undefined
