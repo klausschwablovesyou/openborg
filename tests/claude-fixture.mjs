@@ -157,12 +157,17 @@ createServer(async (request, response) => {
   const reportResource = 'sheet_workflow|Report!A1:B2'
   let block
   const [slackPrompt, reactions] = (messages[promptIndex]?.content ?? '').split('\n\nRecent emoji reactions from the Slack thread: ')
+  const rename = /^Propose agent name (.+)\.$/.exec(slackPrompt)
   const keyEcho = slackPrompt === 'Run the split provider key fixture.'
   const echoedKey = keyEcho && (request.headers['x-api-key'] ||
     /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1])
   if (keyEcho) {
     if (echoedKey !== 'test-only') return response.writeHead(401).end()
     block = { type: 'text', text: '' }
+  } else if (rename) {
+    if (!tools.some(tool => tool.name === 'propose_agent_name')) return response.writeHead(422).end()
+    block = priorAssistantTurns ? { type: 'text', text: last[0].content[0].text }
+      : call('toolu_agent_rename', 'propose_agent_name', { name: rename[1] })
   } else if (slackPrompt === 'Slack react fixture') {
     if (!tools.some(tool => tool.name === 'slack_react')) return response.writeHead(422).end()
     const previous = priorAssistantTurns ? last[0].content[0].text : ''

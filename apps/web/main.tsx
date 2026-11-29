@@ -26,6 +26,7 @@ const approvalStatus: Record<string, string> = {
   failed: 'Could not send', uncertain: 'Delivery unconfirmed',
 }
 type Run = {
+  rename_proposal: { name: string; original: string; status: string } | null
   slack_user?: string | null; slack_reply?: string | null
   review_reason: 'slack_message' | 'slack_notification' | 'sheet_write' | 'interrupted' | null; reviewed_at: string | null
   approval: SlackApproval | null; sheet_approval: SheetApproval | null; id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
@@ -182,6 +183,29 @@ function EditModel({ agent, close, saved }: { agent: Agent; close: () => void; s
   </dialog>
 }
 
+function RenameAgent({ agent, close, saved }: { agent: Agent; close: () => void; saved: (agent: Agent) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  useEffect(() => { dialog.current?.showModal() }, [])
+  return <dialog ref={dialog} onCancel={close} aria-labelledby="rename-title">
+    <form className="create-form" onSubmit={async event => {
+      event.preventDefault()
+      const name = new FormData(event.currentTarget).get('name')
+      setPending(true)
+      setError('')
+      try { saved(await api<Agent>('/agents/' + agent.id + '/name', { name })) }
+      catch (failure) { setError((failure as Error).message) }
+      finally { setPending(false) }
+    }}>
+      <h2 id="rename-title">Rename agent</h2>
+      <label>Name<input name="name" defaultValue={agent.name} required maxLength={80} autoFocus /></label>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="actions"><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={pending}>Save name</button></div>
+    </form>
+  </dialog>
+}
+
 function SlackChannelSettings({ agent, close }: { agent: Agent; close: () => void }) {
   type Settings = {
     configured: boolean; connections: { id: string; name: string; channels: string[] }[]
@@ -320,7 +344,7 @@ const reviewDescription = {
 
 function ApprovalCard({ label, destination, status, canDecide, disabled, onDecision, children }: {
   label: string; destination: string; status: string; canDecide: boolean; disabled: boolean;
-  onDecision: (decision: 'allow' | 'deny') => void; children: React.ReactNode
+  onDecision: (decision: 'allow' | 'deny') => void; children?: React.ReactNode
 }) {
   return <div className="approval" role="group" aria-label={label}>
     <strong>{label}</strong>
@@ -337,6 +361,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   const [exporting, setExporting] = useState(false)
   const [editingModel, setEditingModel] = useState(false)
   const [sharingFile, setSharingFile] = useState<string>()
+  const [renaming, setRenaming] = useState(false)
   const [editingSlack, setEditingSlack] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [profiles, setProfiles] = useState(false)
@@ -453,6 +478,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       <div><div className="breadcrumb">Agents / Workspace</div><h1>{agent.name}</h1><p>{agent.model}</p></div>
       <div className="actions">
         <button disabled={!online} onClick={() => setFiles(true)}>Files</button>
+        <button onClick={() => setRenaming(true)}>Rename</button>
         <button onClick={() => setEditingModel(true)}>Model</button>
         <button onClick={() => setExporting(true)}>Export</button>
         <button onClick={() => setEditingSlack(true)}>Slack</button>
@@ -469,6 +495,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     </header>
     {profiles && <BrowserProfiles agent={agent} canSwitch={computer.status === 'stopped' && !running} close={() => setProfiles(false)} />}
     {files && <Files agentId={agent.id} close={() => setFiles(false)} request={api} />}
+    {renaming && <RenameAgent agent={agent} close={() => setRenaming(false)} saved={updated => { onUpdate(updated); setRenaming(false) }} />}
     {exporting && <StateExport agent={agent} canExport={computer.status === 'stopped' && !running} close={() => setExporting(false)} />}
     {editingModel && <EditModel agent={agent} close={() => setEditingModel(false)} saved={updated => { onUpdate(updated); setEditingModel(false) }} />}
     {sharingFile && <SlackFileShare agent={agent.id} run={sharingFile} close={() => setSharingFile(undefined)} request={api} />}
@@ -489,6 +516,15 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
               <p>{run.output || (activeRun(run) ? 'Working…' : '')}</p>{run.error && <p className="error">{run.error}</p>}
               {run.slack_user && online && <button onClick={() => setSharingFile(run.id)}>Share file in Slack</button>}
+              {run.rename_proposal && <ApprovalCard label="Proposed agent name" destination={run.rename_proposal.name}
+                status={run.rename_proposal.status === 'pending' ? 'expired' : run.rename_proposal.status}
+                canDecide={run.rename_proposal.status === 'pending' && run.rename_proposal.original === agent.name &&
+                  !run.cancel_requested && ['running', 'completed'].includes(run.status)}
+                disabled={!!pending} onDecision={decision => void action('rename', async () => {
+                  const updated = await api<Agent>(base + '/runs/' + run.id + '/name', { decision: decision === 'allow' ? 'allowed' : 'denied' })
+                  onUpdate(updated)
+                  setRuns(await api<Run[]>(base + '/runs'))
+                })} />}
               {run.slack_reply && <small>Slack reply · {run.slack_reply === 'uncertain' ? 'unconfirmed' : run.slack_reply}</small>}
               {run.approval && <ApprovalCard label="Slack message" status={run.approval.status}
                 destination={run.approval.connection + ' · ' + run.approval.channel}
