@@ -697,6 +697,23 @@ assert.equal((await call(base + '/slack')).binding, null)
 assert.equal((await call(secondPath + '/slack')).binding, null)
 assert.equal((await slackCallback(challenge, { workspace: workspaceA.id, secret: firstSecret })).status, 404)
 
+const retainedSession = cookie
+await call('/api/login', { password })
+const signedOutViewer = new WebSocket(origin.replace(/^http/, 'ws') + sockets + '/watch', {
+  headers: { origin, cookie },
+})
+try {
+  const [banner] = await once(signedOutViewer, 'message', { signal: AbortSignal.timeout(10000) })
+  assert.match(banner.toString(), /^RFB 003\./)
+  await Promise.all([
+    call('/api/logout', {}, { status: 204 }),
+    once(signedOutViewer, 'close', { signal: AbortSignal.timeout(10000) }),
+  ])
+} finally {
+  signedOutViewer.terminate()
+  cookie = retainedSession
+}
+await websocket(sockets + '/watch', 'RFB 003.')
 
 await call(secondPath + '/computer', { action: 'stop' })
 await call(base + '/computer', { action: 'stop' })
