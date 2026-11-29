@@ -23,9 +23,10 @@ bin/openborg restore "$backup"
 after=$(docker compose exec -T db psql -U openborg -d openborg -tAc 'SELECT count(*) FROM runs')
 [[ "$before" == "$after" && "$after" -gt 0 ]]
 found=false
+database_image=$(docker compose images -q db)
 for file in "$backup"/openborg-workspace-*.tar.gz; do
   volume=$(basename "$file" .tar.gz)
-  if docker run --rm --network none --read-only --entrypoint cat --mount "type=volume,src=$volume,dst=/volume,readonly" postgres:18-alpine /volume/report.txt 2>/dev/null | grep -q 'OpenBorg Fixture'; then
+  if docker run --rm --network none --read-only --entrypoint cat --mount "type=volume,src=$volume,dst=/volume,readonly" "$database_image" /volume/report.txt 2>/dev/null | grep -q 'OpenBorg Fixture'; then
     found=true
     break
   fi

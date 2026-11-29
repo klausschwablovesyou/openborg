@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pinned the base, database, and ingress container images by digest.
 - Added a real OpenBao TLS test for scoped KV reads and secret rotation.
 - Added a mobile WebKit regression test for desktop takeover, remote typing, and the terminal.
 - Added a release rehearsal that upgrades a populated installation and restores its pre-upgrade backup on the original commit.

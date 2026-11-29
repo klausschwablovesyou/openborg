@@ -1,6 +1,6 @@
 # Deployment and recovery
 
-OpenBorg runs the same Compose stack on local Docker and Ubuntu 24.04 VMs. The VM command launches the machine and supplies a first-boot script that installs Docker Engine, fetches the exact published Git commit, and starts OpenBorg with Caddy.
+OpenBorg runs the same Compose stack on local Docker and Ubuntu 24.04 VMs. Base, database, and ingress images are pinned by digest. The VM command launches the machine and supplies a first-boot script that installs Docker Engine, fetches the exact published Git commit, and starts OpenBorg with Caddy.
 
 ## Install locally
 
