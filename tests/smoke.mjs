@@ -54,6 +54,8 @@ function websocket(path, prefix, send) {
 }
 
 await until(() => fetch(origin + '/health').then(response => response.ok).catch(() => false), 'API')
+assert.equal((await fetch(origin + '/')).headers.get('x-robots-tag'), 'noindex, nofollow',
+  'The private workspace should stay out of public search indexes')
 await call('/api/agents', undefined, { status: 401 })
 await call('/api/billing', undefined, { status: 401 })
 await call('/api/vault', undefined, { status: 401 })

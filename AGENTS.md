@@ -12,3 +12,7 @@ Read [Product](docs/PRODUCT.md), [Architecture](docs/ARCHITECTURE.md), [Roadmap]
 - Update all relevant documentation in the same change as the code. Review the README, changelog, product, architecture, security, roadmap, and deployment or integration guides. Record what actually ships, any new setup steps and known limits, and what remains planned.
 - Keep the web UI minimal and consistent. Reuse existing controls, spacing, colors, focus states, and dialog patterns. Lead with the next useful action and reveal configuration as needed. Check narrow layouts and keyboard access.
 - Pin and license-check dependencies and images before distributing them.
+
+## Standing rule for public websites
+
+For new public websites and public-page changes, include and maintain SEO, answer-engine support, and link previews. Use crawlable server-rendered content, descriptive titles and descriptions, absolute canonicals, appropriate JSON-LD, `robots.txt`, and a canonical XML sitemap. Publish both `llms.txt` and `llms-full.txt` with accurate, current facts and links. Include Open Graph and X/Twitter cards with a publicly fetchable preview image and descriptive alt text. Keep private and preview pages out of the index. Verify the deployed pages and discovery files whenever the site is published.

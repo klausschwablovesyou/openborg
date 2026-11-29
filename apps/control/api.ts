@@ -115,6 +115,7 @@ app.setErrorHandler((err, request, reply) => {
 })
 app.addHook('onRequest', async (request, reply) => {
   reply.header('X-Content-Type-Options', 'nosniff').header('X-Frame-Options', 'DENY')
+    .header('X-Robots-Tag', 'noindex, nofollow')
     .header('Referrer-Policy', 'no-referrer')
     .header('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' " + publicOrigin.replace(/^http/, 'ws') + "; worker-src 'self' blob:; frame-ancestors 'none'")
   const path = request.url.split('?')[0]

@@ -137,6 +137,8 @@ Point DNS at the printed IP. On the VM use `sudo cloud-init status --wait` to ch
 
 The release rehearsal checks the Compose HTTPS proxy using its local certificate authority. It verifies the secure session cookie and an authenticated desktop connection. The Droplet and EC2 pilot additionally verifies public DNS and certificate issuance.
 
+The private workspace and its sign-in page send an `X-Robots-Tag` header to stay out of public search indexes.
+
 For an existing Ubuntu or Linux server, use the Compose steps in the [README](../README.md#deploy-on-your-server). For a dry run, add `--dry-run` to print the first-boot script without contacting the provider.
 
 ## Live release checks
