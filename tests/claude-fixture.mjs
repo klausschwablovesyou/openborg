@@ -39,6 +39,12 @@ createServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
     const form = new URLSearchParams(Buffer.concat(chunks).toString())
+    if (form.get('grant_type') === 'refresh_token' && form.get('refresh_token') === 'sheet-update-fixture-token' &&
+        form.get('client_secret') === 'fixture-google-oauth-secret') {
+      return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        access_token: 'sheet-update-access-fixture', scope: 'https://www.googleapis.com/auth/spreadsheets',
+      }))
+    }
     const verifier = form.get('code_verifier') ?? ''
     const challenge = createHash('sha256').update(verifier).digest('base64url')
     if (form.get('code') !== 'google-code-fixture:' + challenge || form.get('grant_type') !== 'authorization_code' ||
@@ -50,6 +56,20 @@ createServer(async (request, response) => {
       refresh_token: 'fixture-encrypted-google-refresh-token', scope: 'https://www.googleapis.com/auth/spreadsheets.readonly',
     }))
   }
+  const google = new URL(request.url, 'http://fixture')
+  if (decodeURIComponent(google.pathname) === '/google/sheets/sheet_workflow/values/Report!A1:B2') {
+    if (request.headers.authorization !== 'Bearer sheet-update-access-fixture') return response.writeHead(401).end()
+    if (request.method === 'GET') return response.writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ values: [['Total', 4]] }))
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    const data = JSON.parse(Buffer.concat(chunks).toString())
+    if (request.method !== 'PUT' || google.searchParams.get('valueInputOption') !== 'RAW' ||
+        data.majorDimension !== 'ROWS' || JSON.stringify(data.values) !== JSON.stringify([['Total', 5]])) {
+      return response.writeHead(400).end()
+    }
+    return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ updatedCells: 2 }))
+  }
   const gemini = request.url.startsWith('/v1/models/gemini-3.8-flash:streamGenerateContent?')
   if (!gemini && !['/v1/messages', '/v1/responses', '/slack/chat.postMessage'].includes(request.url)) return response.writeHead(404).end()
   const chunks = []
@@ -58,7 +78,7 @@ createServer(async (request, response) => {
   if (request.url === '/slack/chat.postMessage') {
     const { channel, text, mrkdwn, link_names, unfurl_links, unfurl_media } = payload
     if (request.headers.authorization !== 'Bearer xoxb-approved-message-fixture' ||
-        channel !== 'C0123456789' || !['OpenBorg approved message', 'OpenBorg lost Slack receipt', 'OpenBorg unconfirmed message'].includes(text) ||
+        channel !== 'C0123456789' || !['OpenBorg approved message', 'OpenBorg lost Slack receipt', 'OpenBorg unconfirmed message', 'The scheduled sheet total is now 5.'].includes(text) ||
         [mrkdwn, link_names, unfurl_links, unfurl_media].some(value => value !== false)) {
       return response.writeHead(400).end()
     }
@@ -84,8 +104,26 @@ createServer(async (request, response) => {
   const profileCheck = messages[promptIndex]?.content === 'Report the browser profile ID.'
   const monitoring = /^Check denied monitoring access for ([0-9a-f-]{36})\.$/.exec(messages[promptIndex]?.content)
   const slack = /^Propose (?:a|an) (Slack|lost-receipt Slack|unconfirmed Slack) message using ([0-9a-f-]{36})\.$/.exec(messages[promptIndex]?.content)
+  const workflow = /^Run the report using Sheets ([0-9a-f-]{36}) and Slack ([0-9a-f-]{36})\.$/.exec(messages[promptIndex]?.content)
+  const sheetOnly = /^Propose a Sheet update using ([0-9a-f-]{36})\.$/.exec(messages[promptIndex]?.content)
+  const reportResource = 'sheet_workflow|Report!A1:B2'
   let block
-  if (slack) {
+  if (workflow || sheetOnly) {
+    if (!tools.some(tool => tool.name === 'google_sheets_update')) return response.writeHead(422).end()
+    const previous = priorAssistantTurns ? last[0].content[0].text : ''
+    const sheet = (workflow ?? sheetOnly)[1]
+    if (sheetOnly) block = priorAssistantTurns ? { type: 'text', text: previous }
+      : call('toolu_sheet', 'google_sheets_update', { connection: sheet, resource: reportResource, rows: [['Total', 5]] })
+    else if (!priorAssistantTurns) {
+      block = call('toolu_sheet_read', 'google_sheets', { connection: sheet, resource: reportResource, operation: 'read_values' })
+    } else if (priorAssistantTurns === 1 && previous.includes('"rows":[["Total",4]]')) {
+      block = call('toolu_sheet_write', 'google_sheets_update', { connection: sheet, resource: reportResource, rows: [['Total', 5]] })
+    } else if (priorAssistantTurns === 2 && previous === 'Google Sheets confirmed the update.') {
+      block = call('toolu_workflow_slack', 'slack_send', { connection: workflow[2], channel: 'C0123456789', text: 'The scheduled sheet total is now 5.' })
+    } else if (priorAssistantTurns === 3 && previous === 'Slack confirmed delivery.') {
+      block = { type: 'text', text: 'Sheet updated and Slack confirmed.' }
+    } else return response.writeHead(422).end()
+  } else if (slack) {
     if (!tools.some(tool => tool.name === 'slack_send')) block = { type: 'text', text: 'Slack send is unavailable.' }
     else if (!priorAssistantTurns) {
       const text = slack[1] === 'lost-receipt Slack' ? 'OpenBorg lost Slack receipt'

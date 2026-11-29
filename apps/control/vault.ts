@@ -47,11 +47,12 @@ async function transaction<T>(work: (client: PoolClient) => Promise<T>) {
 }
 
 export async function storeGoogleConnection(kind: GoogleKind, name: string, connection: GoogleConnection) {
+  if (kind !== 'google_sheets' && connection.allowWrites) throw new RuntimeError(400, 'Writes are available only for Google Sheets')
   const id = randomUUID()
   await transaction(async client => {
     await client.query('INSERT INTO vault_credentials (id,name,kind,sealed,metadata) VALUES ($1,$2,$3,$4,$5)', [
       id, name, kind, seal(requireKey(), id, kind, JSON.stringify(connection)),
-      { resources: connection.resources, source: 'vault', allowModelProcessing: true },
+      { resources: connection.resources, source: 'vault', allowModelProcessing: true, allowWrites: connection.allowWrites },
     ])
     await audit(client, 'created', id)
   })
@@ -195,8 +196,9 @@ export function vault(app: FastifyInstance, googleOAuth: boolean) {
 
 export async function serviceConnections(agent: string) {
   if (!key) return []
-  const { rows } = await db.query<{ id: string; name: string; kind: ServiceKind; resources: string[] }>(`
-    SELECT c.id, c.name, c.kind, c.metadata -> 'resources' AS resources
+  const { rows } = await db.query<{ id: string; name: string; kind: ServiceKind; resources: string[]; allowWrites: boolean }>(`
+    SELECT c.id, c.name, c.kind, c.metadata -> 'resources' AS resources,
+      COALESCE(c.metadata -> 'allowWrites', 'false'::jsonb) AS "allowWrites"
     FROM vault_credentials c JOIN vault_grants g ON g.credential_id = c.id
     WHERE c.kind = ANY($2) AND c.revoked_at IS NULL AND g.agent_id = $1
   `, [agent, serviceKinds])
@@ -232,6 +234,23 @@ export async function useService(kind: ServiceKind, agent: string, input: unknow
     await audit(db, 'failed', connection, agent, detail)
     return { text: services[kind].name + ' request failed. Check the credential and resource permissions.' }
   }
+}
+
+export async function grantedSheets(id: string, agent: string, resource: string) {
+  if (!key) return
+  const { rows: [record] } = await db.query<{ sealed: Buffer }>(`
+    SELECT c.sealed FROM vault_credentials c JOIN vault_grants g ON g.credential_id=c.id
+    WHERE c.id=$1 AND g.agent_id=$2 AND c.kind='google_sheets' AND c.revoked_at IS NULL
+      AND c.metadata -> 'allowWrites' = 'true'::jsonb
+  `, [id, agent])
+  if (!record) return
+  const parsed = googleConnection.parse(JSON.parse(unseal(key, id, 'google_sheets', record.sealed)))
+  if (parsed.allowWrites && parsed.resources.includes(resource)) return parsed
+  await auditSheets('denied', id, agent, resource)
+}
+
+export async function auditSheets(action: string, id: string, agent: string, resource: string) {
+  await audit(db, action, id, agent, 'update_values ' + resource)
 }
 
 export async function githubConnections(agent: string) {

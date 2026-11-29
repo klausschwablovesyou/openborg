@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { googleConnection, googleRead, validGoogleResource } from '../apps/control/google.ts'
+import { googleConnection, googleRead, sheetsUpdateRequest, updateSheetValues, validGoogleResource } from '../apps/control/google.ts'
 
 const client = { clientId: 'test-client-123.apps.googleusercontent.com', clientSecret: 'client-test-secret', refreshToken: 'refresh-test-secret' }
 const token = 'access-test-secret'
@@ -106,4 +106,24 @@ test('Analytics and AdSense use scoped seven-day reports', async () => {
     return Response.json({ rows: [{ cells: [{ value: '20.10' }] }] })
   }))
   assert.deepEqual(JSON.parse(earnings), { estimatedEarnings: '20.10', currency: 'USD' })
+})
+
+test('Google Sheets writes only approved literal cells within the exact named range', async () => {
+  const resource = 'workbook|Report!B2:C4'
+  const input = { connection: 'a2f24ac0-1d91-4da1-9bb1-35c9ffa99542', resource, rows: [['=1+1', 5], ['', true]] }
+  const config = googleConnection.parse({ ...client, resources: [resource], allowWrites: true })
+  const send = googleFixture('spreadsheets', (url, options) => {
+    assert.equal(url.href, 'https://sheets.googleapis.com/v4/spreadsheets/workbook/values/Report!B2%3AC4?valueInputOption=RAW')
+    assert.equal(options?.method, 'PUT')
+    assert.deepEqual(JSON.parse(String(options?.body)), { majorDimension: 'ROWS', values: input.rows })
+    return Response.json({ updatedCells: 4 })
+  })
+  await updateSheetValues(config, input, signal, send)
+
+  const noFetch: typeof fetch = () => { throw new Error('Request left broker') }
+  await assert.rejects(updateSheetValues({ ...config, allowWrites: false }, input, signal, noFetch), /outside the write grant/)
+  await assert.rejects(updateSheetValues(config, { ...input, resource: 'other|Report!B2:C4' }, signal, noFetch), /outside the write grant/)
+  assert.equal(sheetsUpdateRequest.safeParse({ ...input, resource: 'workbook|A1:C4' }).success, false)
+  assert.equal(sheetsUpdateRequest.safeParse({ ...input, rows: [['a', 'b', 'c']] }).success, false)
+  assert.equal(sheetsUpdateRequest.safeParse({ ...input, rows: [['a'], ['b', 'c']] }).success, false)
 })

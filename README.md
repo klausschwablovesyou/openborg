@@ -85,7 +85,7 @@ Add a **DigitalOcean**, **Cloudflare**, or **New Relic** credential in **Vault**
 
 ## Connect Google
 
-Use your own Google OAuth client to give selected agents read access to Gmail labels, Sheets ranges, Drive folder listings, Calendar events, Google Analytics, AdSense, and Search Console. Keep each credential scoped to the resources the agent needs. [Google setup and scopes](docs/DEPLOYMENT.md#google-connectors)
+Use your own Google OAuth client to give selected agents read access to Gmail labels, Sheets ranges, Drive folder listings, Calendar events, Google Analytics, AdSense, and Search Console. Keep each credential scoped to the resources the agent needs. Google Sheets can also update a named range after you review the exact cells in the conversation. [Google setup and scopes](docs/DEPLOYMENT.md#google-connectors)
 
 Connect a Google account through browser consent after registering your server’s OAuth client. [Google setup](docs/DEPLOYMENT.md#google-connectors)
 

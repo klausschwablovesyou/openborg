@@ -14,6 +14,8 @@ services:
   dispatcher:
     environment:
       SLACK_BASE_URL: http://claude-fixture:8080/slack/
+      GOOGLE_OAUTH_TOKEN_URL: http://claude-fixture:8080/google/token
+      GOOGLE_SHEETS_BASE_URL: http://claude-fixture:8080/google/sheets/
       ANTHROPIC_API_KEY: test-only
       ANTHROPIC_BASE_URL: http://claude-fixture:8080
       OPENAI_API_KEY: test-only

@@ -46,6 +46,7 @@ export function Vault({ agents, close, request, googleResult }: {
   const [vault, setVault] = useState<Vault>()
   const [adding, setAdding] = useState(false)
   const [manualGoogle, setManualGoogle] = useState(false)
+  const [sheetWrites, setSheetWrites] = useState(false)
   const [kind, setKind] = useState<Kind>('github_app')
   const [source, setSource] = useState<Source>('vault')
   const [verified, setVerified] = useState(googleResult === 'google-connected' ? 'Google account connected. Grant it to an agent when you’re ready.' : '')
@@ -79,7 +80,7 @@ export function Vault({ agents, close, request, googleResult }: {
     if (connectGoogle) {
       void update(async () => {
         const result = await request<{ url: string }>('/vault/google/start', {
-          name: get('name'), kind, resources: googleResources(), allowModelProcessing: form.has('googleModelConsent'),
+          name: get('name'), kind, resources: googleResources(), allowWrites: kind === 'google_sheets' && sheetWrites, allowModelProcessing: form.has('googleModelConsent'),
         })
         window.location.assign(result.url)
       })
@@ -109,7 +110,7 @@ export function Vault({ agents, close, request, googleResult }: {
     } : google ? {
       google: {
         clientId: get('googleClientId'), clientSecret: get('googleClientSecret'), refreshToken: get('googleRefreshToken'),
-        resources: googleResources(),
+        resources: googleResources(), allowWrites: kind === 'google_sheets' && sheetWrites,
         allowModelProcessing: form.has('googleModelConsent'),
       },
     } : kind === 'mcp' && tool ? {
@@ -120,6 +121,7 @@ export function Vault({ agents, close, request, googleResult }: {
       setMcpTools(undefined)
       setSelectedMcp('')
       setAdding(false)
+      setSheetWrites(false)
     })
   }
 
@@ -136,6 +138,7 @@ export function Vault({ agents, close, request, googleResult }: {
           <label>Credential type<select aria-label="Credential type" disabled={busy} value={kind} onChange={event => {
             setKind(event.target.value as Kind)
             setManualGoogle(false)
+            setSheetWrites(false)
             setMcpTools(undefined)
             setSelectedMcp('')
           }}>
@@ -155,8 +158,12 @@ export function Vault({ agents, close, request, googleResult }: {
           {google && <>
             <label>{google.resource}<textarea name="resources" placeholder={google.example} rows={2} required /></label>
             <p>Enter one resource per line.</p>
+            {kind === 'google_sheets' && <label className="checkbox-label">
+              <input type="checkbox" checked={sheetWrites} onChange={event => setSheetWrites(event.target.checked)} />
+              Allow updates with approval
+            </label>}
             {connectGoogle ? <div><button type="button" onClick={() => setManualGoogle(true)}>Use refresh token</button></div> : <>
-              <p>{desktop && vault.googleOAuth ? 'Open this workspace in your browser to connect with Google.' : <>Use a Google client with the <code>{google.scope}</code> scope.</>}</p>
+              <p>{desktop && vault.googleOAuth ? 'Open this workspace in your browser to connect with Google.' : <>Use a Google client with the <code>{sheetWrites ? 'spreadsheets' : google.scope}</code> scope.</>}</p>
               <label>OAuth client ID<input name="googleClientId" maxLength={230} required /></label>
               <label>OAuth client secret<input type="password" name="googleClientSecret" autoComplete="off" maxLength={500} required /></label>
               <label>Refresh token<input type="password" name="googleRefreshToken" autoComplete="off" maxLength={2500} required /></label>
@@ -204,7 +211,7 @@ export function Vault({ agents, close, request, googleResult }: {
               : kind === 'slack_bot' ? <label>Slack bot token<input type="password" name="botToken" autoComplete="off" maxLength={404} required /></label>
               : <label>API token<input type="password" name="cloudToken" autoComplete="off" maxLength={500} required /></label>}
           </> : !google && kind !== 'mcp' && <label>Secret value<textarea name="value" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>}
-          <div className="actions"><button type="button" onClick={() => { setAdding(false); setManualGoogle(false); setMcpTools(undefined); setSelectedMcp('') }}>Cancel</button><button className="primary" disabled={busy || (kind === 'mcp' && !tool)}>{connectGoogle ? 'Connect Google' : 'Save credential'}</button></div>
+          <div className="actions"><button type="button" onClick={() => { setAdding(false); setManualGoogle(false); setSheetWrites(false); setMcpTools(undefined); setSelectedMcp('') }}>Cancel</button><button className="primary" disabled={busy || (kind === 'mcp' && !tool)}>{connectGoogle ? 'Connect Google' : 'Save credential'}</button></div>
         </form>}
         {vault.credentials.length ? <ul className="vault-records">{vault.credentials.map(item => <li key={item.id}>
           <div className="key-row">

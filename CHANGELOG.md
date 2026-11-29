@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.23.0
+
+- Added scoped Google Sheets updates with an exact range and cell preview and a single-use owner approval.
+- Added a scheduled task test that reads Sheets, updates the approved cells, and sends a separately approved Slack message.
+- Unconfirmed spreadsheet updates use the same review hold as unconfirmed Slack writes.
+
 ## 0.22.0
 
 - Added browser-based Google OAuth for the existing read connectors using the operator’s OAuth client.

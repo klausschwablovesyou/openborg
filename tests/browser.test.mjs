@@ -196,6 +196,25 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await unconfirmed.getByText('Needs review', { exact: true }).waitFor()
   await unconfirmed.getByRole('button', { name: 'Mark reviewed', exact: true }).click()
   await unconfirmed.getByText('Reviewed', { exact: true }).waitFor()
+  const sheetsResponse = await ownerPost('/api/vault', {
+    name: 'Browser Sheets fixture', kind: 'google_sheets',
+    google: {
+      resources: ['sheet_workflow|Report!A1:B2'], allowWrites: true, allowModelProcessing: true,
+      clientId: 'fixture-oauth-client.apps.googleusercontent.com', clientSecret: 'fixture-google-oauth-secret',
+      refreshToken: 'sheet-update-fixture-token',
+    },
+  })
+  assert.equal(sheetsResponse.status(), 201)
+  const sheets = await sheetsResponse.json()
+  assert.equal((await ownerPost('/api/vault/' + sheets.id + '/grants', { agent: firstId, allow: true })).status(), 200)
+  await page.getByRole('textbox', { name: 'Message ' + first }).fill('Propose a Sheet update using ' + sheets.id + '.')
+  await page.getByRole('button', { name: 'Send task' }).click()
+  const sheetPreview = page.getByRole('group', { name: 'Google Sheets update' })
+  await sheetPreview.getByText('Browser Sheets fixture · sheet_workflow|Report!A1:B2', { exact: true }).waitFor()
+  await sheetPreview.getByText('["Total",5]', { exact: true }).waitFor()
+  await sheetPreview.getByRole('button', { name: 'Allow once', exact: true }).click()
+  await sheetPreview.getByText('Updated', { exact: true }).waitFor()
+  await page.getByText('Google Sheets confirmed the update.', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Files', exact: true }).click()
   const files = page.getByRole('dialog', { name: 'Workspace files' })
   await files.getByLabel('File to upload').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Browser file fixture') })

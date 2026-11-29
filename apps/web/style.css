@@ -431,6 +431,14 @@ h3 {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.approval-cells {
+  max-height: 12rem;
+  overflow: auto;
+  padding: 0.5rem;
+  background: var(--background);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .approval .actions {
   margin-top: 0.65rem;
 }

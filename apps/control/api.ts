@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { db, migrate } from './db.ts'
 import { passkeys } from './passkeys.ts'
 import { billing } from './billing.ts'
+import { approvalKind, approvalTables } from './write-approvals.ts'
 import { googleAuthorization, googleCallback } from './google-oauth.ts'
 import { vault } from './vault.ts'
 import { automations } from './automations.ts'
@@ -307,8 +308,11 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
     SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.cancel_requested,
       COALESCE(p.name, 'Default') AS profile, v.reason AS review_reason, r.reviewed_at,
       CASE WHEN a.run_id IS NOT NULL THEN jsonb_build_object('channel',a.channel,'message',a.message,
-        'connection',c.name,'status',a.status) END AS approval
+        'connection',c.name,'status',a.status) END AS approval,
+      CASE WHEN w.run_id IS NOT NULL THEN jsonb_build_object('resource',w.resource,'rows',w.cells,
+        'connection',g.name,'status',w.status) END AS sheet_approval
     FROM runs r LEFT JOIN slack_approvals a ON a.run_id=r.id LEFT JOIN vault_credentials c ON c.id=a.credential_id
+    LEFT JOIN sheets_approvals w ON w.run_id=r.id LEFT JOIN vault_credentials g ON g.id=w.credential_id
     LEFT JOIN run_reviews v ON v.id=r.id
     LEFT JOIN browser_profiles p ON p.id::text = r.browser_profile AND p.agent_id = r.agent_id
     WHERE r.agent_id = $1 ORDER BY r.created_at DESC LIMIT 40
@@ -349,13 +353,14 @@ app.post<{ Params: { id: string; run: string } }>('/api/agents/:id/runs/:run/can
 })
 
 app.post<{ Params: { id: string; run: string } }>('/api/agents/:id/runs/:run/approval', async (request, reply) => {
-  const { decision } = z.object({ decision: z.enum(['allow', 'deny']) }).parse(request.body)
+  const { decision, kind } = z.object({ decision: z.enum(['allow', 'deny']), kind: approvalKind.default('slack') }).parse(request.body)
+  const { table } = approvalTables[kind]
   const run = z.uuid().parse(request.params.run)
   return lockAgent(request.params.id, async (agent, client) => {
     requireEnabled(agent)
     const result = await client.query(`
       WITH active AS (SELECT id FROM runs WHERE id=$1 AND agent_id=$2 AND status='running' AND NOT cancel_requested FOR UPDATE)
-      UPDATE slack_approvals SET status=$3 FROM active
+      UPDATE ${table} SET status=$3 FROM active
       WHERE run_id=active.id AND status='pending' AND expires_at > clock_timestamp()
     `, [run, agent.id, decision === 'allow' ? 'allowed' : 'denied'])
     if (!result.rowCount) throw new RuntimeError(409, 'This approval is no longer available')

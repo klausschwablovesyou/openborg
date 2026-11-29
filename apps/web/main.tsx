@@ -16,13 +16,15 @@ import { providerIds, providerNames, type Provider } from '../control/providers.
 
 type Agent = { id: string; name: string; provider: Provider; model: string; resolution: string }
 type SlackApproval = { channel: string; connection: string; message: string; status: string }
+type SheetApproval = { resource: string; connection: string; rows: (string | number | boolean)[][]; status: string }
+type ConnectorApproval = 'slack' | 'sheets'
 const approvalStatus: Record<string, string> = {
   allowed: 'Approved', denied: 'Denied', expired: 'Expired', sending: 'Sending…', sent: 'Sent',
   failed: 'Could not send', uncertain: 'Delivery unconfirmed',
 }
 type Run = {
-  review_reason: 'slack_message' | 'slack_notification' | 'interrupted' | null; reviewed_at: string | null
-  approval: SlackApproval | null; id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
+  review_reason: 'slack_message' | 'slack_notification' | 'sheet_write' | 'interrupted' | null; reviewed_at: string | null
+  approval: SlackApproval | null; sheet_approval: SheetApproval | null; id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
 type Computer = {
   status: 'stopped' | 'starting' | 'running'; ownerControl: boolean; haltState: 'enabled' | 'stopping' | 'halted'
 }
@@ -250,8 +252,24 @@ function CreateAgent({ close, create }: { close: () => void; create: (agent: Age
 
 const reviewDescription = {
   slack_message: 'Check the destination in Slack before repeating this message.',
+  sheet_write: 'Check the spreadsheet range before repeating this update.',
   slack_notification: 'Check Slack for the automation notification before repeating it.',
   interrupted: 'Check the workspace and any external changes before repeating this task.',
+}
+
+function ApprovalCard({ label, destination, status, canDecide, disabled, onDecision, children }: {
+  label: string; destination: string; status: string; canDecide: boolean; disabled: boolean;
+  onDecision: (decision: 'allow' | 'deny') => void; children: React.ReactNode
+}) {
+  return <div className="approval" role="group" aria-label={label}>
+    <strong>{label}</strong>
+    <p>{destination}</p>
+    {children}
+    {canDecide ? <div className="actions">
+      <button disabled={disabled} onClick={() => onDecision('deny')}>Deny</button>
+      <button className="primary" disabled={disabled} onClick={() => onDecision('allow')}>Allow once</button>
+    </div> : <small>{status === 'sent' && label === 'Google Sheets update' ? 'Updated' : approvalStatus[status] ?? 'Approval unavailable'}</small>}
+  </div>
 }
 
 function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent) => void }) {
@@ -268,7 +286,9 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   const [pending, setPending] = useState('')
   const running = runs.find(activeRun)
   const halted = computer.haltState !== 'enabled'
-  const waitingApproval = !halted && !running?.cancel_requested && running?.approval?.status === 'pending'
+  const waitingApproval = !halted && !running?.cancel_requested
+    ? running?.sheet_approval?.status === 'pending' ? 'sheets' : running?.approval?.status === 'pending' ? 'slack' : undefined
+    : undefined
   const base = '/agents/' + agent.id
   const bottom = useRef<HTMLDivElement>(null)
   const previousCount = useRef(0)
@@ -341,9 +361,9 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       setTab(next)
     })
   }
-  function decide(runId: string, decision: 'allow' | 'deny') {
+  function decide(runId: string, kind: ConnectorApproval, decision: 'allow' | 'deny') {
     void action('approval', async () => {
-      await api(base + '/runs/' + runId + '/approval', { decision })
+      await api(base + '/runs/' + runId + '/approval', { decision, kind })
       setRuns(await api<Run[]>(base + '/runs'))
     })
   }
@@ -398,17 +418,18 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
               <p>{run.output || (activeRun(run) ? 'Working…' : '')}</p>{run.error && <p className="error">{run.error}</p>}
-              {run.approval && <div className="approval" aria-label="Slack message">
-                <strong>Slack message</strong>
-                <p>{run.approval.connection} · {run.approval.channel}</p>
+              {run.approval && <ApprovalCard label="Slack message" status={run.approval.status}
+                destination={run.approval.connection + ' · ' + run.approval.channel}
+                canDecide={waitingApproval === 'slack' && running?.id === run.id} disabled={!!pending}
+                onDecision={decision => decide(run.id, 'slack', decision)}>
                 <p className="approval-message">{run.approval.message}</p>
-                {run.approval.status === 'pending' && activeRun(run) && !halted && !run.cancel_requested
-                  ? <div className="actions">
-                    <button disabled={!!pending} onClick={() => decide(run.id, 'deny')}>Deny</button>
-                    <button className="primary" disabled={!!pending} onClick={() => decide(run.id, 'allow')}>Allow once</button>
-                  </div>
-                  : <small>{approvalStatus[run.approval.status] ?? 'Approval unavailable'}</small>}
-              </div>}
+              </ApprovalCard>}
+              {run.sheet_approval && <ApprovalCard label="Google Sheets update" status={run.sheet_approval.status}
+                destination={run.sheet_approval.connection + ' · ' + run.sheet_approval.resource}
+                canDecide={waitingApproval === 'sheets' && running?.id === run.id} disabled={!!pending}
+                onDecision={decision => decide(run.id, 'sheets', decision)}>
+                <pre className="approval-cells">{run.sheet_approval.rows.map(row => JSON.stringify(row)).join('\n')}</pre>
+              </ApprovalCard>}
               {run.review_reason && <div className="approval">
                 <p>{reviewDescription[run.review_reason]}</p>
                 <button disabled={!!pending} onClick={() => markReviewed(run.id)}>Mark reviewed</button>

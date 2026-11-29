@@ -428,6 +428,46 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   assert.equal(observedSends(), 1, 'acknowledging the review does not resend the write')
   await call('/api/automations/' + automation.id + '/pause', { paused: true })
 }
+const reportBook = await call('/api/vault', {
+  name: 'Scheduled report spreadsheet', kind: 'google_sheets',
+  google: {
+    resources: ['sheet_workflow|Report!A1:B2'], allowWrites: true, allowModelProcessing: true,
+    clientId: 'fixture-oauth-client.apps.googleusercontent.com', clientSecret: 'fixture-google-oauth-secret',
+    refreshToken: 'sheet-update-fixture-token',
+  },
+}, { status: 201 })
+await call('/api/vault/' + reportBook.id + '/grants', { agent: agent.id, allow: true })
+await call(sendGrant, { agent: agent.id, allow: true })
+const workflowName = 'Scheduled Sheets and Slack report'
+await call('/api/automations', {
+  name: workflowName, agent: agent.id, kind: 'once', when: new Date(Date.now() + 2200).toISOString(),
+  prompt: 'Run the report using Sheets ' + reportBook.id + ' and Slack ' + sendCredential.id + '.',
+}, { status: 201 })
+const reportRun = await until(async () => {
+  const history = (await call('/api/automations')).history
+  return history.find(item => item.name === workflowName)?.run_id
+}, 'scheduled report run', 60000)
+const reportApproval = base + '/runs/' + reportRun + '/approval'
+const sheetChange = await until(async () => {
+  const run = await getRun(reportRun)
+  return run?.sheet_approval?.status === 'pending' && run.sheet_approval
+}, 'scheduled Sheets approval', 75000)
+assert.deepEqual(sheetChange.rows, [['Total', 5]])
+assert.equal(sheetChange.resource, 'sheet_workflow|Report!A1:B2')
+await call(reportApproval, { decision: 'allow' }, { status: 409 })
+await call(reportApproval, { kind: 'sheets', decision: 'allow' }, { status: 204 })
+await call(reportApproval, { kind: 'sheets', decision: 'allow' }, { status: 409 })
+const slackReport = await until(async () => {
+  const run = await getRun(reportRun)
+  return run?.approval?.status === 'pending' && run
+}, 'Slack approval after Sheet update')
+assert.equal(slackReport.sheet_approval.status, 'sent')
+assert.equal(slackReport.approval.message, 'The scheduled sheet total is now 5.')
+await call(reportApproval, { kind: 'slack', decision: 'allow' }, { status: 204 })
+await until(async () => (await getRun(reportRun))?.status === 'completed', 'scheduled workflow completion')
+assert.equal((await getRun(reportRun)).output, 'Sheet updated and Slack confirmed.')
+assert.equal((await getRun(reportRun)).approval.status, 'sent')
+
 await call(secondPath + '/computer', { action: 'stop' })
 await call(base + '/computer', { action: 'stop' })
 console.log('Passed authenticated VNC, private takeover, terminal, tool execution, isolated browser and workspace persistence, and automation checks')

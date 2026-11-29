@@ -81,6 +81,11 @@ export async function migrate() {
         channel text NOT NULL, message text NOT NULL, expires_at timestamptz NOT NULL,
         status text NOT NULL CHECK (status IN ('pending','allowed','denied','expired','sending','sent','failed','uncertain'))
       );
+      CREATE TABLE IF NOT EXISTS sheets_approvals (
+        run_id uuid PRIMARY KEY REFERENCES runs(id), credential_id uuid NOT NULL REFERENCES vault_credentials(id),
+        resource text NOT NULL, cells jsonb NOT NULL, expires_at timestamptz NOT NULL,
+        status text NOT NULL CHECK (status IN ('pending','allowed','denied','expired','sending','sent','failed','uncertain'))
+      );
       ALTER TABLE automations ADD COLUMN IF NOT EXISTS notification_credential uuid REFERENCES vault_credentials(id);
       ALTER TABLE automations ADD COLUMN IF NOT EXISTS notification_channel text;
       CREATE TABLE IF NOT EXISTS notification_outbox (
@@ -92,12 +97,14 @@ export async function migrate() {
       CREATE OR REPLACE VIEW run_reviews AS
         SELECT r.id, r.agent_id, r.automation_id, r.created_at,
           CASE WHEN s.status = 'uncertain' THEN 'slack_message'
+            WHEN w.status = 'uncertain' THEN 'sheet_write'
             WHEN n.state = 'uncertain' THEN 'slack_notification' ELSE 'interrupted' END AS reason
         FROM runs r
         LEFT JOIN slack_approvals s ON s.run_id = r.id
+        LEFT JOIN sheets_approvals w ON w.run_id = r.id
         LEFT JOIN notification_outbox n ON n.run_id = r.id
         WHERE r.reviewed_at IS NULL AND r.status NOT IN ('queued','running') AND (
-          s.status = 'uncertain' OR n.state = 'uncertain' OR (
+          s.status = 'uncertain' OR w.status = 'uncertain' OR n.state = 'uncertain' OR (
             r.status = 'interrupted' AND EXISTS (SELECT 1 FROM model_calls m WHERE m.run_id = r.id)
           )
         );
@@ -109,6 +116,7 @@ export async function migrate() {
         verifier text NOT NULL, kind text NOT NULL, name text NOT NULL, resources text[] NOT NULL,
         expires_at timestamptz NOT NULL
       );
+      ALTER TABLE google_oauth_attempts ADD COLUMN IF NOT EXISTS allow_writes boolean NOT NULL DEFAULT false;
       CREATE TABLE IF NOT EXISTS provider_model_catalogs (
         provider text PRIMARY KEY,
         models jsonb NOT NULL DEFAULT '[]',

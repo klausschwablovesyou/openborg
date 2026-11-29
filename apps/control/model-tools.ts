@@ -7,7 +7,7 @@ export type ModelTurn = {
   instructions: string
   slackConnections?: { id: string; name: string; channels: string[]; messages: boolean }[]
   githubConnections?: { id: string; name: string; repositories: string[] }[]
-  serviceConnections?: { id: string; name: string; kind: ServiceKind; resources: string[] }[]
+  serviceConnections?: { id: string; name: string; kind: ServiceKind; resources: string[]; allowWrites: boolean }[]
   mcpConnections?: { id: string; name: string; tool: string; inputSchema: Record<string, unknown> }[]
   history: { role: 'user' | 'assistant'; content: string }[]
   signal: AbortSignal
@@ -70,6 +70,13 @@ export function availableTools(turn: ModelTurn) {
       }, ['connection', 'resource', 'operation']),
     })
   }
+  if (turn.serviceConnections?.some(connection => connection.kind === 'google_sheets' && connection.allowWrites)) enabled.push({
+    name: 'google_sheets_update', description: 'Propose new values for a granted named Sheet range. The owner approves the exact range and values. Use only when the task calls for a spreadsheet update.',
+    input_schema: schema({
+      connection: { type: 'string' }, resource: { type: 'string' },
+      rows: { type: 'array', items: { type: 'array', items: { anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }] } } },
+    }, ['connection', 'resource', 'rows']),
+  })
   if (turn.mcpConnections?.length) enabled.push({
     name: 'mcp_call', description: 'Call an owner-approved MCP tool using its connection ID and a JSON object serialized as text.',
     input_schema: schema({ connection: { type: 'string' }, arguments_json: { type: 'string' } }, ['connection', 'arguments_json']),

@@ -3,7 +3,10 @@ import { googleServices, type GoogleKind } from './google-kinds.ts'
 
 const opaqueId = /^[a-zA-Z0-9_-]{1,100}$/
 const sheetRange = /^(?:[^!|\r\n]{1,100}!)?([A-Z]{1,3})([1-9][0-9]{0,6}):([A-Z]{1,3})([1-9][0-9]{0,6})$/
-const scopeOrigin = 'https://www.googleapis.com/auth/'
+export const googleScope = (kind: GoogleKind, writes = false) => 'https://www.googleapis.com/auth/' +
+  (kind === 'google_sheets' && writes ? 'spreadsheets' : googleServices[kind].scope)
+const oauthTokenUrl = process.env.GOOGLE_OAUTH_TOKEN_URL ?? 'https://oauth2.googleapis.com/token'
+const sheetsBase = process.env.GOOGLE_SHEETS_BASE_URL ?? 'https://sheets.googleapis.com/v4/spreadsheets/'
 const cell = z.union([z.string().transform(value => value.slice(0, 250)), z.number(), z.boolean()])
 const value = z.object({ value: z.string().max(150) })
 const field = z.string().transform(text => text.slice(0, 300))
@@ -11,6 +14,7 @@ const field = z.string().transform(text => text.slice(0, 300))
 export const googleConnection = z.object({
   clientId: z.string().trim().regex(/^[a-zA-Z0-9_.-]{12,200}\.apps\.googleusercontent\.com$/),
   clientSecret: z.string().trim().min(8).max(500),
+  allowWrites: z.boolean().default(false),
   refreshToken: z.string().trim().min(8).max(2500),
   resources: z.array(z.string().trim().min(1).max(240)).min(1).max(30).transform(items => [...new Set(items)]),
 })
@@ -26,24 +30,23 @@ export function validGoogleResource(kind: GoogleKind, resource: string) {
       const url = URL.parse(resource)
       return !!url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.hash && !url.search
     }
-    case 'google_sheets': {
-      const [id, range, extra] = resource.split('|')
-      const cells = range?.match(sheetRange)
-      if (extra !== undefined || !opaqueId.test(id) || !cells) return false
-      const column = (letters: string) => [...letters].reduce((index, letter) => index * 26 + letter.charCodeAt(0) - 64, 0)
-      const width = column(cells[3]) - column(cells[1]) + 1
-      const height = Number(cells[4]) - Number(cells[2]) + 1
-      return width >= 1 && width <= 12 && height >= 1 && height <= 25
-    }
+    case 'google_sheets': return !!boundedSheet(resource)
     default: return opaqueId.test(resource)
   }
 }
 
-export async function googleRead(kind: GoogleKind, connection: GoogleConnection, resource: string, operation: string, signal: AbortSignal, send = fetch) {
-  if (!connection.resources.includes(resource) || !validGoogleResource(kind, resource) || operation !== googleServices[kind].operations[0]) {
-    throw new Error('Resource or operation outside the connection grant')
-  }
-  const authorization = await send('https://oauth2.googleapis.com/token', {
+function boundedSheet(resource: string) {
+  const [id, range, extra] = resource.split('|')
+  const cells = range?.match(sheetRange)
+  if (extra !== undefined || !opaqueId.test(id) || !cells) return
+  const column = (letters: string) => [...letters].reduce((index, letter) => index * 26 + letter.charCodeAt(0) - 64, 0)
+  const width = column(cells[3]) - column(cells[1]) + 1
+  const height = Number(cells[4]) - Number(cells[2]) + 1
+  if (width >= 1 && width <= 12 && height >= 1 && height <= 25) return { id, range, width, height }
+}
+
+async function googleToken(kind: GoogleKind, connection: GoogleConnection, signal: AbortSignal, send: typeof fetch) {
+  const authorization = await send(oauthTokenUrl, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
     body: new URLSearchParams({
@@ -55,8 +58,15 @@ export async function googleRead(kind: GoogleKind, connection: GoogleConnection,
   const { access_token, scope } = z.object({
     access_token: z.string().min(1).max(4096), scope: z.string().optional(),
   }).parse(await authorization.json())
-  if (scope && !scope.split(' ').includes(scopeOrigin + googleServices[kind].scope)) throw new Error('Google did not grant the required scope')
-  const headers = { authorization: 'Bearer ' + access_token, accept: 'application/json' }
+  if (scope && !scope.split(/\s+/).includes(googleScope(kind, connection.allowWrites))) throw new Error('Google did not grant the required scope')
+  return access_token
+}
+
+export async function googleRead(kind: GoogleKind, connection: GoogleConnection, resource: string, operation: string, signal: AbortSignal, send = fetch) {
+  if (!connection.resources.includes(resource) || !validGoogleResource(kind, resource) || operation !== googleServices[kind].operations[0]) {
+    throw new Error('Resource or operation outside the connection grant')
+  }
+  const headers = { authorization: 'Bearer ' + await googleToken(kind, connection, signal, send), accept: 'application/json' }
   async function request(url: string, query?: URLSearchParams, body?: object) {
     const response = await send(query ? url + '?' + query : url, {
       method: body ? 'POST' : 'GET', redirect: 'error', signal,
@@ -83,7 +93,7 @@ export async function googleRead(kind: GoogleKind, connection: GoogleConnection,
   }
   if (kind === 'google_sheets') {
     const [sheet, range] = resource.split('|')
-    const url = 'https://sheets.googleapis.com/v4/spreadsheets/' + sheet + '/values/' + encodeURIComponent(range)
+    const url = sheetsBase + sheet + '/values/' + encodeURIComponent(range)
     const payload = await request(url, new URLSearchParams({ fields: 'range,values' }))
     const rows = z.array(z.array(cell)).parse(payload.values ?? [])
     return JSON.stringify({ range, rows: rows.slice(0, 25).map(row => row.slice(0, 12)) })
@@ -129,4 +139,32 @@ export async function googleRead(kind: GoogleKind, connection: GoogleConnection,
   })
   const row = z.object({ clicks: z.number(), impressions: z.number(), ctr: z.number(), position: z.number() })
   return JSON.stringify({ startDate: date(9), endDate: date(3), metrics: payload.rows?.[0] ? row.parse(payload.rows[0]) : null })
+}
+
+const writeCell = z.union([z.string().max(250).refine(value => !value.includes('\0')), z.number(), z.boolean()])
+export const sheetsUpdateRequest = z.object({
+  connection: z.uuid(), resource: z.string().max(240),
+  rows: z.array(z.array(writeCell).min(1).max(12)).min(1).max(25),
+}).refine(({ resource, rows }) => {
+  const sheet = boundedSheet(resource)
+  return !!sheet && sheet.range.includes('!') && rows.length <= sheet.height &&
+    rows.every(row => row.length <= sheet.width && row.length === rows[0].length)
+}, 'Use a named sheet and rows that fit the granted range')
+
+export class GoogleWriteRejected extends Error {}
+
+export async function updateSheetValues(connection: GoogleConnection, input: z.infer<typeof sheetsUpdateRequest>, signal: AbortSignal, send = fetch) {
+  const { resource, rows } = sheetsUpdateRequest.parse(input)
+  if (!connection.allowWrites || !connection.resources.includes(resource)) throw new GoogleWriteRejected('Range outside the write grant')
+  let token
+  try { token = await googleToken('google_sheets', connection, signal, send) }
+  catch { throw new GoogleWriteRejected('Could not obtain Google authorization') }
+  const [sheet, range] = resource.split('|')
+  const response = await send(sheetsBase + sheet + '/values/' + encodeURIComponent(range) + '?valueInputOption=RAW', {
+    method: 'PUT', redirect: 'error', signal,
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ majorDimension: 'ROWS', values: rows }),
+  })
+  if (response.status >= 400 && response.status < 500) throw new GoogleWriteRejected('Google declined the update')
+  if (!response.ok) throw new Error('Google did not confirm the update')
 }

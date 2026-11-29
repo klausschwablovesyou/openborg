@@ -11,7 +11,7 @@ import { providerNames, providerSettings, type Provider } from './providers.ts'
 import { serviceConnections, githubConnections, slackConnections, mcpConnections, useService, useGitHub, useSlack, useMCP } from './vault.ts'
 import { isServiceKind } from './service-kinds.ts'
 import { scheduleDue } from './automations.ts'
-import { proposeSlackMessage } from './slack-approval.ts'
+import { proposeSheetUpdate, proposeSlackMessage, recoverApprovals } from './write-approvals.ts'
 import { deliverNotification } from './notifications.ts'
 import { db, migrate } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
@@ -105,6 +105,7 @@ async function execute(run: Run) {
         if (!rowCount) abort.abort()
         signal.throwIfAborted()
         if (name === 'github') return useGitHub(run.agent_id, input, signal)
+        if (name === 'google_sheets_update') return proposeSheetUpdate(run.id, run.agent_id, input, signal)
         if (name === 'slack_send') return proposeSlackMessage(run.id, run.agent_id, input, signal)
         if (name === 'slack_history') return useSlack(run.agent_id, input, signal)
         if (isServiceKind(name)) return useService(name, run.agent_id, input, signal)
@@ -142,10 +143,7 @@ async function execute(run: Run) {
     clearInterval(timer)
     if (status === 'interrupted') await runtime(base + '/recover', 'POST', {})
     else if (key) await runtime(base + '/lease/' + key, 'DELETE').catch(() => {})
-    await db.query(`
-      UPDATE slack_approvals SET status=CASE WHEN status='sending' THEN 'uncertain' ELSE 'expired' END
-      WHERE run_id=$1 AND status IN ('pending','allowed','sending')
-    `, [run.id])
+    await recoverApprovals(run.id)
     await db.query(`
       WITH final AS (UPDATE runs SET output = $2, status = CASE
         WHEN cancel_requested AND $3::text <> 'interrupted' THEN 'cancelled' ELSE $3 END,
@@ -158,6 +156,7 @@ async function execute(run: Run) {
       JOIN automations a ON a.id=f.automation_id JOIN agents g ON g.id=a.agent_id
       WHERE g.halt_state = 'enabled' AND f.status IN ('completed','failed','cancelled')
         AND NOT EXISTS (SELECT 1 FROM slack_approvals s WHERE s.run_id=f.id AND s.status='uncertain')
+        AND NOT EXISTS (SELECT 1 FROM sheets_approvals w WHERE w.run_id=f.id AND w.status='uncertain')
         AND a.notification_credential IS NOT NULL AND a.notification_channel IS NOT NULL
       ON CONFLICT DO NOTHING
     `, [run.id, output, status, error ?? null, run.ready_attempts])
@@ -170,10 +169,7 @@ try {
   const hold = await lock.query('SELECT pg_try_advisory_lock(4107201) AS held')
   if (!hold.rows[0].held) throw new Error('Another dispatcher is active')
   lock.on('error', terminate)
-  await db.query(`
-    UPDATE slack_approvals SET status=CASE WHEN status='sending' THEN 'uncertain' ELSE 'expired' END
-    WHERE status IN ('pending','allowed','sending')
-  `)
+  await recoverApprovals()
   await db.query("UPDATE notification_outbox SET state='uncertain',error='Dispatcher stopped before delivery was confirmed' WHERE state='sending'")
   const orphans = await db.query<{ agent_id: string }>("SELECT DISTINCT agent_id FROM runs WHERE status='running'")
   for (const { agent_id } of orphans.rows) {
