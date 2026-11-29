@@ -9,6 +9,7 @@ import { Billing } from './billing.tsx'
 import { Vault } from './vault.tsx'
 import { Automations } from './automations.tsx'
 import { Files } from './files.tsx'
+import { DownloadDesktop } from './desktop-downloads.tsx'
 import type { Lease } from './computer-stream.ts'
 import type { ModelCatalog } from '../control/model-catalog.ts'
 import { providerIds, providerNames, type Provider } from '../control/providers.ts'
@@ -395,6 +396,7 @@ function App() {
   const [billing, setBilling] = useState(false)
   const [vault, setVault] = useState(false)
   const [automations, setAutomations] = useState(false)
+  const [downloads, setDownloads] = useState(false)
   const [current, setCurrent] = useState('')
   const [create, setCreate] = useState(false)
   const [error, setError] = useState('')
@@ -449,6 +451,7 @@ function App() {
       </button>)}</nav>
       <button className="automation-nav" onClick={() => setAutomations(true)}>Automations</button>
       <div className="account"><button onClick={() => setVault(true)}>Vault</button><button onClick={() => setBilling(true)}>Profile</button>{browserSupportsWebAuthn() && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
+      <button onClick={() => setDownloads(true)}>Desktop app</button>
       <button className="signout" onClick={async () => {
         try { await api('/logout', {}); setAgents(undefined); setError('') }
         catch (failure) { setError((failure as Error).message) }
@@ -463,6 +466,7 @@ function App() {
     {automations && <Automations agents={agents} close={() => setAutomations(false)} request={api} />}
     {vault && <Vault close={() => setVault(false)} agents={agents} request={api} />}
     {billing && <Billing close={() => setBilling(false)} />}
+    {downloads && <DownloadDesktop close={() => setDownloads(false)} request={api} />}
     {manageKeys && <ManagePasskeys close={() => setManageKeys(false)} />}
     {create && <CreateAgent close={() => setCreate(false)} create={agent => { setAgents(items => [...(items ?? []), agent]); setCurrent(agent.id); setCreate(false) }} />}
   </main>

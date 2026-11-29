@@ -14,6 +14,7 @@ import { defaultModel, providerIds, type Provider } from './providers.ts'
 import { runtime, RuntimeError, runtimeAuthorization, runtimeWs } from './runtime.ts'
 import { maxWorkspaceBytes, maxWorkspaceRequest, workspaceName, workspaceUpload } from './workspace-files.ts'
 import { readCatalog, requestCatalogRefresh } from './catalog-store.ts'
+import { desktopDownloads } from './desktop-downloads.ts'
 
 const app = Fastify({ bodyLimit: 32 * 1024 })
 const publicOrigin = new URL(process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080').origin
@@ -137,6 +138,7 @@ app.get('/api/agents', async () => {
   return result.rows
 })
 const catalogProvider = z.enum(providerIds)
+app.get('/api/desktop-downloads', () => desktopDownloads())
 app.get<{ Params: { provider: string } }>('/api/model-catalog/:provider', request =>
   readCatalog(catalogProvider.parse(request.params.provider)))
 app.post<{ Params: { provider: string } }>('/api/model-catalog/:provider/refresh', request =>

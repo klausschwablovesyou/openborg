@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.16.2
+
+- Added web workspace links to the latest published desktop installers and verification checksums.
+
 ## 0.16.1
 
 - Added the official ChatGPT and Claude in Chrome store links to the agent browser’s **OpenBorg add-ons** bookmarks.

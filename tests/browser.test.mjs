@@ -59,6 +59,20 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByRole('button', { name: 'New automation' }).waitFor()
   await page.getByRole('button', { name: 'Close', exact: true }).click()
 
+  await page.getByRole('button', { name: 'Desktop app', exact: true }).click()
+  const downloads = page.getByRole('dialog', { name: 'Desktop app', exact: true })
+  for (const [label, suffix] of [
+    ['macOS · Apple Silicon', 'mac-arm64.dmg'], ['macOS · Intel', 'mac-x64.dmg'],
+    ['Windows · 64-bit', 'win-x64.exe'], ['Linux · Debian / Ubuntu', 'linux-amd64.deb'],
+  ]) {
+    const link = downloads.getByRole('link', { name: label })
+    await link.waitFor()
+    const href = await link.getAttribute('href')
+    assert.ok(href.startsWith('https://github.com/ktamas77/openborg/releases/download/') && href.endsWith(suffix))
+  }
+  await downloads.getByRole('link', { name: 'Checksums' }).waitFor()
+  await downloads.getByRole('button', { name: 'Close', exact: true }).click()
+
   await page.getByRole('button', { name: 'Vault', exact: true }).click()
   const vault = page.getByRole('dialog', { name: 'Vault', exact: true })
   await vault.getByRole('button', { name: 'Add credential' }).click()
