@@ -102,3 +102,5 @@ Restore validates checksums before writing and requires an empty application dat
 ## Upgrade a VM
 
 After taking a backup, fetch and check out the published commit you intend to run, then rebuild the same Compose services with the same ingress configuration. Existing `.env`, database, home, and workspace volumes remain in place. Agents pick up a new guest image when restarted.
+
+If you upgrade from a version without **Files**, restart each running agent to install the workspace transfer helper. The existing workspace and Chromium profile remain attached.

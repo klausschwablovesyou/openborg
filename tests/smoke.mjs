@@ -101,6 +101,20 @@ await until(async () => (await call(secondPath + '/computer')).status === 'runni
 const secondProfile = (await runPrompt(secondPath, profilePrompt)).output
 assert.match(secondProfile, /^Browser profile [0-9a-f-]{36}$/)
 assert.notEqual(secondProfile, profile, 'Two agents must not share a Chromium session')
+const upload = { name: 'lease-check.bin', data: Buffer.from([0, 65, 0xff, 10]).toString('base64') }
+await call(base + '/files', upload, { status: 201 })
+await call(base + '/files', upload, { status: 409 })
+assert.ok((await call(base + '/files')).files.includes(upload.name))
+assert.ok(!(await call(secondPath + '/files')).files.includes(upload.name))
+await call(secondPath + '/files/' + upload.name, undefined, { status: 404 })
+const attachment = await fetch(origin + base + '/files/' + upload.name, { headers: { cookie } })
+assert.equal(attachment.status, 200)
+assert.equal(attachment.headers.get('content-disposition'), 'attachment; filename="lease-check.bin"')
+assert.deepEqual(Buffer.from(await attachment.arrayBuffer()), Buffer.from(upload.data, 'base64'))
+const leaseForFiles = await call(base + '/takeover', {})
+await websocket(sockets + '/terminal?lease=' + leaseForFiles.key, 'link-ready', "ln -s /etc/os-release /workspace/lease-link.txt && printf 'link-%s\\n' ready\r")
+await call(base + '/release', { key: leaseForFiles.key }, { status: 204 })
+await call(base + '/files/lease-link.txt', undefined, { status: 404 })
 
 const updated = await call(secondPath + '/model', { provider: 'openai', model: 'gpt-6.2-sol' })
 assert.equal(updated.provider, 'openai')
@@ -163,6 +177,7 @@ await call(base + '/profile', { profile: 'default' })
 await call(base + '/computer', { action: 'start' })
 await until(async () => (await call(base + '/computer')).status === 'running', 'default profile readiness', 75000)
 assert.equal((await runPrompt(base, profilePrompt)).output, profile, 'Switching back must restore the original session')
+assert.ok((await call(base + '/files')).files.includes(upload.name), 'Restarts and profile switches should retain uploaded files')
 
 const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs8' })
 const connection = await call('/api/vault', {

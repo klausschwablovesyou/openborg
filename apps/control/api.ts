@@ -12,6 +12,7 @@ import { vault } from './vault.ts'
 import { automations } from './automations.ts'
 import { defaultModel, providerIds, type Provider } from './providers.ts'
 import { runtime, RuntimeError, runtimeAuthorization, runtimeWs } from './runtime.ts'
+import { maxWorkspaceBytes, maxWorkspaceRequest, workspaceName, workspaceUpload } from './workspace-files.ts'
 
 const app = Fastify({ bodyLimit: 32 * 1024 })
 const publicOrigin = new URL(process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080').origin
@@ -133,6 +134,24 @@ app.get('/health', async () => {
 app.get('/api/agents', async () => {
   const result = await db.query('SELECT id, name, provider, model, resolution FROM agents ORDER BY created_at')
   return result.rows
+})
+app.get<{ Params: { id: string } }>('/api/agents/:id/files', async request => {
+  const agent = await getAgent(request.params.id)
+  return runtime('/agents/' + agent.id + '/files')
+})
+app.get<{ Params: { id: string; name: string } }>('/api/agents/:id/files/:name', async (request, reply) => {
+  const agent = await getAgent(request.params.id)
+  const name = workspaceName.parse(request.params.name)
+  const result = await runtime<{ data: string }>('/agents/' + agent.id + '/files/' + encodeURIComponent(name))
+  const content = Buffer.from(result.data, 'base64')
+  if (content.byteLength > maxWorkspaceBytes) throw new RuntimeError(413, 'This file is larger than 4 MiB')
+  return reply.header('Content-Disposition', 'attachment; filename="' + name + '"')
+    .type('application/octet-stream').send(content)
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/files', { bodyLimit: maxWorkspaceRequest }, async (request, reply) => {
+  const agent = await getAgent(request.params.id)
+  const upload = workspaceUpload.parse(request.body)
+  return reply.code(201).send(await runtime('/agents/' + agent.id + '/files', 'POST', upload))
 })
 app.post('/api/agents', async (request, reply) => {
   const { name, instructions, model, provider, resolution } = z.object({

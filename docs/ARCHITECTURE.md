@@ -67,6 +67,8 @@ Configure providers and models per agent, with an optional task override. The di
 
 ## Persistence and background work
 
+The web and desktop clients transfer bounded top-level workspace files through owner-authenticated API routes. The runtime manager executes a dedicated guest helper as `borgdesk`. Reads use a regular-file check after opening with `O_NOFOLLOW`. Uploads are created without replacing an existing path. The control plane sends downloads as attachments.
+
 API writes an immutable configuration snapshot for each run, referencing mutable grants by ID so permission checks use current grants. Maintain desired and observed computer state and reconcile owned containers after process or host restarts. Separate lifecycle and run state. Serialize agent runs with a durable lease while different agents run concurrently. Fence late results by attempt ID. Queue recovery flags interrupted actions with uncertain side effects for operator review. Retry bounded and classified transient failures with backoff. Preserve event and artifact references across reconnects.
 
 Each timer occurrence locks its schedule row, records a unique occurrence key, and creates a run in the same transaction. Cron schedules use an explicit IANA time zone. On restart, due cron entries fire at most once and then resume their normal cadence. A busy agent records a skipped timer occurrence. Manual runs and webhooks return a busy status when the agent already has work. Webhooks authenticate with a per-automation token and deduplicate by delivery key.

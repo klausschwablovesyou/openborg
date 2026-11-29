@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.15.0
+
+- Added workspace file uploads and downloads for running agents in the web and desktop clients.
+- Bound runtime authorization to exact route roles and added CI checks for file persistence, agent isolation, and symlink rejection.
+
 ## 0.14.0
 
 - Added custom Streamable HTTP MCP tool discovery, contract review, per-agent grants, input and output validation, and execution audit events.

@@ -34,6 +34,8 @@ Custom MCP requires an owner-configured endpoint allowlist and HTTPS. The broker
 
 ## Operations
 
+Workspace transfers use owner-authenticated routes and are scoped to one running agent. Downloads are regular top-level files served as attachments. The guest helper refuses symbolic links and overwrites and bounds transfer size. Uploaded files are untrusted agent inputs.
+
 The desktop preview accepts HTTPS servers and loopback HTTP for local Docker. The workspace gets a sandboxed Chromium renderer with no Node.js access or launcher bridge. Navigation is restricted to the configured origin, pop-ups and device permissions are denied, and TLS certificate errors use Chromium defaults. Accessing an OpenBorg server through the desktop app still requires trusting that server.
 
 An OpenAI-compatible endpoint is a deployment setting. Use an endpoint you trust to receive prompts, tool results, and screenshots. The dispatcher uses HTTPS for configured API keys and rejects redirects from compatible endpoints.

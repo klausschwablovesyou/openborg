@@ -6,6 +6,7 @@ import { z } from 'zod'
 import Fastify from 'fastify'
 import Docker from 'dockerode'
 import { WebSocket, WebSocketServer } from 'ws'
+import { maxWorkspaceBytes, maxWorkspaceRequest, workspaceName, workspaceUpload } from '../control/workspace-files.ts'
 
 const app = Fastify({ bodyLimit: 128 * 1024 })
 const docker = new Docker({ socketPath: '/var/run/docker.sock' })
@@ -75,9 +76,9 @@ const exec = async (id: string, argv: string[], user = desk, tty = false, stdin 
     Env: user === desk ? [...display, 'HOME=/home/borgdesk'] : ['HOME=/home/borgtool'],
   })
 
-async function capture(id: string, argv: string[], user = desk, max = 32 * 1024) {
-  const process = await exec(id, argv, user)
-  const stream = await process.start({ Tty: false, hijack: true })
+async function capture(id: string, argv: string[], user = desk, max = 32 * 1024, stdin?: Buffer) {
+  const process = await exec(id, argv, user, false, stdin !== undefined)
+  const stream = await process.start({ Tty: false, hijack: true, stdin: stdin !== undefined })
   const output: Buffer[] = []
   const errors: Buffer[] = []
   let size = 0
@@ -101,6 +102,7 @@ async function capture(id: string, argv: string[], user = desk, max = 32 * 1024)
     stream.once('end', done)
     stream.once('close', done)
     stream.once('error', error => { clearTimeout(deadline); reject(error) })
+    if (stdin !== undefined) stream.end(stdin)
   })
   const status = await process.inspect()
   return {
@@ -196,7 +198,9 @@ async function start(id: string, resolution: string, profile: string) {
 
 app.addHook('onRequest', async (request, reply) => {
   if (request.url === '/health') return
-  const permission = (request.url.includes('/tools/') || request.url.endsWith('/prepare')) ? 'run' : request.url.includes('/lease') ? undefined : 'owner'
+  const route = request.routeOptions.url
+  const permission = route === '/agents/:id/tools/:key' || route === '/agents/:id/prepare' ? 'run'
+    : route === '/agents/:id/lease' || route === '/agents/:id/lease/:key' ? undefined : 'owner'
   const header = request.headers.authorization
   if (permission ? !authorized(permission, header) : !authorized('owner', header) && !authorized('run', header)) {
     return reply.code(401).send({ error: 'Unauthorized' })
@@ -214,6 +218,34 @@ app.get('/health', async () => {
 app.get<{ Params: { id: string } }>('/agents/:id', async request => {
   const id = idSchema.parse(request.params.id)
   return { status: await checkComputer(id), ownerControl: state(id)?.mode === 'owner' }
+})
+const fileCommand = '/opt/openborg/workspace-files.mjs'
+app.get<{ Params: { id: string } }>('/agents/:id/files', async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  if (await checkComputer(id) !== 'running') return reply.code(409).send({ error: 'Start the computer to open its files' })
+  const result = await capture(id, ['timeout', '12', 'node', fileCommand, 'list'])
+  if (result.exitCode !== 0 || result.truncated) throw new Error('Workspace listing failed')
+  return { files: z.array(workspaceName).max(100).parse(JSON.parse(result.output.toString())) }
+})
+app.get<{ Params: { id: string; name: string } }>('/agents/:id/files/:name', async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  const name = workspaceName.parse(request.params.name)
+  if (await checkComputer(id) !== 'running') return reply.code(409).send({ error: 'Start the computer to open its files' })
+  const result = await capture(id, ['timeout', '12', 'node', fileCommand, 'read', name], desk, maxWorkspaceBytes)
+  if (result.exitCode === 3 || result.truncated) return reply.code(413).send({ error: 'This file is larger than 4 MiB' })
+  if (result.exitCode !== 0) return reply.code(404).send({ error: 'Workspace file unavailable' })
+  return { data: result.output.toString('base64') }
+})
+app.post<{ Params: { id: string } }>('/agents/:id/files', { bodyLimit: maxWorkspaceRequest }, async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  const { name, data } = workspaceUpload.parse(request.body)
+  const bytes = Buffer.from(data, 'base64')
+  if (bytes.byteLength > maxWorkspaceBytes) return reply.code(413).send({ error: 'This file is larger than 4 MiB' })
+  if (await checkComputer(id) !== 'running') return reply.code(409).send({ error: 'Start the computer before uploading' })
+  const result = await capture(id, ['timeout', '12', 'node', fileCommand, 'write', name], desk, 1024, bytes)
+  if (result.exitCode === 4) return reply.code(409).send({ error: 'A file with that name already exists' })
+  if (result.exitCode !== 0) throw new Error('Workspace upload failed')
+  return reply.code(201).send({ name })
 })
 app.post<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
   const id = idSchema.parse(request.params.id)

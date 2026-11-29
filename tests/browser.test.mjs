@@ -111,6 +111,14 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const first = 'Browser check A ' + suffix
   const second = 'Browser check B ' + suffix
   await boot(first)
+  await page.getByRole('button', { name: 'Files', exact: true }).click()
+  const files = page.getByRole('dialog', { name: 'Workspace files' })
+  await files.getByLabel('File to upload').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Browser file fixture') })
+  await files.getByRole('button', { name: 'Upload file' }).click()
+  const downloadStarted = page.waitForEvent('download')
+  await files.getByRole('link', { name: 'Download notes.txt' }).click()
+  assert.equal((await downloadStarted).suggestedFilename(), 'notes.txt')
+  await files.getByRole('button', { name: 'Close', exact: true }).click()
   await page.getByRole('button', { name: 'Take over', exact: true }).click()
   await page.getByLabel('Controllable Linux desktop').locator('canvas').waitFor()
   await page.locator('.screen-message').waitFor({ state: 'hidden' })

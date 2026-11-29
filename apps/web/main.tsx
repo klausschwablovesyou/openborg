@@ -11,6 +11,7 @@ import './style.css'
 import { Billing } from './billing.tsx'
 import { Vault } from './vault.tsx'
 import { Automations } from './automations.tsx'
+import { Files } from './files.tsx'
 import { providerIds, providerNames, type Provider } from '../control/providers.ts'
 
 type Agent = { id: string; name: string; provider: Provider; model: string; resolution: string }
@@ -289,6 +290,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   const [editingModel, setEditingModel] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [profiles, setProfiles] = useState(false)
+  const [files, setFiles] = useState(false)
   const [computer, setComputer] = useState<Computer>({ status: 'stopped', ownerControl: false })
   const [runs, setRuns] = useState<Run[]>([])
   const [prompt, setPrompt] = useState('')
@@ -373,6 +375,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     <header className="workspace-header">
       <div><div className="breadcrumb">Agents / Workspace</div><h1>{agent.name}</h1><p>{agent.model}</p></div>
       <div className="actions">
+        <button disabled={!online} onClick={() => setFiles(true)}>Files</button>
         <button onClick={() => setEditingModel(true)}>Model</button>
         <span className={'status ' + computer.status} role="status"><i />{computer.status}</span>
         {computer.status === 'stopped' ? <button className="primary" disabled={!!pending} onClick={() => lifecycle('start')}>Start computer</button>
@@ -380,6 +383,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       </div>
     </header>
     {profiles && <BrowserProfiles agent={agent} canSwitch={computer.status === 'stopped' && !running} close={() => setProfiles(false)} />}
+    {files && <Files agentId={agent.id} close={() => setFiles(false)} request={api} />}
     {editingModel && <EditModel agent={agent} close={() => setEditingModel(false)} saved={updated => { onUpdate(updated); setEditingModel(false) }} />}
     {error && <div className="problem" role="alert">{error}</div>}
     <div className="panes">
