@@ -22,6 +22,7 @@ jobs:
             printf 'OPENBORG_PASSWORD=%s\n' "$(openssl rand -hex 18)"
             printf 'RUNTIME_OWNER_TOKEN=%s\n' "$(openssl rand -hex 32)"
             printf 'RUNTIME_RUN_TOKEN=%s\n' "$(openssl rand -hex 32)"
+            printf 'OPENBORG_VAULT_KEY=%s\n' "$(openssl rand -hex 32)"
             printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
           } > .env
           docker compose -f docker-compose.yml -f tests/compose.yml up --build -d

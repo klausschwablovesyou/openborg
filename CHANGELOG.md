@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.4.0
+
+- Added the shared encrypted vault with per-agent grants, revocation, and an audit trail.
+- Added the read-only GitHub App connector for repository metadata, open issues, and open pull requests.
+- Highlighted per-agent desktop, network, workspace, and browser isolation in the README.
+
 ## 0.3.0
 
 - Added named Chromium profiles per agent with isolated sessions, restart-safe switching, and profile-scoped model history.

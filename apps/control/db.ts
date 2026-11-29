@@ -41,6 +41,19 @@ export async function migrate() {
       CREATE INDEX IF NOT EXISTS model_calls_created_at ON model_calls (created_at);
       CREATE INDEX IF NOT EXISTS runs_agent_history ON runs (agent_id, created_at DESC);
       CREATE UNIQUE INDEX IF NOT EXISTS runs_agent_active ON runs (agent_id) WHERE status IN ('queued','running');
+      CREATE TABLE IF NOT EXISTS vault_credentials (
+        id uuid PRIMARY KEY, name text NOT NULL, kind text NOT NULL, sealed bytea NOT NULL,
+        metadata jsonb NOT NULL DEFAULT '{}', created_at timestamptz NOT NULL DEFAULT now(), revoked_at timestamptz
+      );
+      CREATE TABLE IF NOT EXISTS vault_grants (
+        credential_id uuid REFERENCES vault_credentials(id), agent_id uuid REFERENCES agents(id),
+        PRIMARY KEY (credential_id, agent_id)
+      );
+      CREATE TABLE IF NOT EXISTS vault_audit (
+        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, action text NOT NULL,
+        credential_id uuid NOT NULL REFERENCES vault_credentials(id), agent_id uuid REFERENCES agents(id),
+        detail text, created_at timestamptz NOT NULL DEFAULT now()
+      );
       CREATE TABLE IF NOT EXISTS owner_sessions (
         token_hash text PRIMARY KEY, expires_at timestamptz NOT NULL
       );

@@ -9,6 +9,7 @@ import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import './style.css'
 import { Billing } from './billing.tsx'
+import { Vault } from './vault.tsx'
 
 type Provider = 'anthropic' | 'openai'
 type Agent = { id: string; name: string; provider: Provider; model: string; resolution: string }
@@ -433,6 +434,7 @@ function App() {
   const [agents, setAgents] = useState<Agent[]>()
   const [manageKeys, setManageKeys] = useState(false)
   const [billing, setBilling] = useState(false)
+  const [vault, setVault] = useState(false)
   const [current, setCurrent] = useState('')
   const [create, setCreate] = useState(false)
   const [error, setError] = useState('')
@@ -485,7 +487,7 @@ function App() {
       <nav aria-label="Agents">{agents.map(agent => <button className={agent.id === current ? 'selected' : ''} aria-current={agent.id === current ? 'page' : undefined} key={agent.id} onClick={() => setCurrent(agent.id)}>
         <span className="avatar">{agent.name.slice(0, 2).toUpperCase()}</span>{agent.name}
       </button>)}</nav>
-      <div className="account"><button onClick={() => setBilling(true)}>Profile</button>{browserSupportsWebAuthn() && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
+      <div className="account"><button onClick={() => setVault(true)}>Vault</button><button onClick={() => setBilling(true)}>Profile</button>{browserSupportsWebAuthn() && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
       <button className="signout" onClick={async () => {
         try { await api('/logout', {}); setAgents(undefined); setError('') }
         catch (failure) { setError((failure as Error).message) }
@@ -497,6 +499,7 @@ function App() {
       <p>Give an agent its own Linux desktop, a browser, and a workspace.</p>
       <button className="primary" onClick={() => setCreate(true)}>Create agent</button>
     </div>}
+    {vault && <Vault close={() => setVault(false)} agents={agents} request={api} />}
     {billing && <Billing close={() => setBilling(false)} />}
     {manageKeys && <ManagePasskeys close={() => setManageKeys(false)} />}
     {create && <CreateAgent close={() => setCreate(false)} create={agent => { setAgents(items => [...(items ?? []), agent]); setCurrent(agent.id); setCreate(false) }} />}

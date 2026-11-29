@@ -10,13 +10,16 @@ createServer(async (request, response) => {
   for await (const chunk of request) chunks.push(chunk)
   const payload = JSON.parse(Buffer.concat(chunks).toString())
   if (request.url === '/v1/responses') return openaiFixture(payload, response)
-  const { messages, model } = payload
+  const { messages, model, tools } = payload
   const last = messages.at(-1).content
   const promptIndex = messages.findLastIndex(message => message.role === 'user' && typeof message.content === 'string')
   const priorAssistantTurns = messages.slice(promptIndex + 1).filter(message => message.role === 'assistant').length
   const profileCheck = messages[promptIndex]?.content === 'Report the browser profile ID.'
   let block
-  if (!priorAssistantTurns) {
+  if (messages[promptIndex]?.content === 'Check whether GitHub is available.') {
+    if (/BEGIN (?:RSA )?PRIVATE KEY/.test(JSON.stringify(payload))) return response.writeHead(422).end()
+    block = { type: 'text', text: tools.some(tool => tool.name === 'github') ? 'GitHub is available.' : 'GitHub is unavailable.' }
+  } else if (!priorAssistantTurns) {
     block = call('toolu_web', 'web', { url: 'http://openborg.test/' })
   } else if (profileCheck) {
     const marker = /Browser profile [0-9a-f-]{36}/.exec(last[0].content[0].text)?.[0]

@@ -14,11 +14,15 @@
 
 [![OpenBorg workspace with an agent conversation alongside its live Chromium desktop](docs/screenshots/workspace.png)](docs/screenshots/workspace.png)
 
+## Every agent gets its own computer
+
+OpenBorg runs each agent in a separate Linux container with its own desktop, network, terminal, workspace, and Chromium profile. Two agents can sign in to the same site under different accounts without sharing cookies or local storage. Within an agent, named profiles keep different identities separate on the same desktop. CI checks that browser sessions survive restarts and stay isolated across agents and named profiles. [Security model](docs/SECURITY.md)
+
 ## Give your AI a computer
 
 Ask your agent to research a site and save a report. Follow along in the live desktop, take the keyboard for a sign-in, and hand it back when you’re ready. Close your browser and return later to the same conversation, browser profile, and files.
 
-- **A persistent computer for each agent.** Each agent has its own Linux desktop, Chromium profile, terminal, and workspace. Browser sessions and files survive restarts. Use named profiles to keep work and personal sessions separate within one agent.
+- **Pick up where you left off.** Conversation history, browser sessions, and workspace files survive restarts.
 - **Hands-on whenever you need it.** Switch between watch-only and private keyboard and mouse takeover. Open an interactive shell from the same workspace. On phones, expand the remote desktop and use the touch keyboard.
 - **Choose the model per agent.** Use Claude Opus or Sonnet through Anthropic, or eligible GPT and Codex models through OpenAI. Both can use bundled Playwright, desktop input, screenshots, and a bounded shell. [Claude models](https://platform.claude.com/docs/en/models/overview) · [OpenAI models](https://developers.openai.com/api/docs/models)
 - **Host it yourself.** Run on your laptop or a Linux server with Docker Compose. Your agent computers, browser state, files, and conversation history stay on your host. The configured model API processes task messages and tool results.
@@ -40,6 +44,7 @@ cd openborg
   printf 'OPENBORG_PASSWORD=%s\n' "$(openssl rand -hex 18)"
   printf 'RUNTIME_OWNER_TOKEN=%s\n' "$(openssl rand -hex 32)"
   printf 'RUNTIME_RUN_TOKEN=%s\n' "$(openssl rand -hex 32)"
+  printf 'OPENBORG_VAULT_KEY=%s\n' "$(openssl rand -hex 32)"
   printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
   printf 'ANTHROPIC_API_KEY=\n'
   printf 'OPENAI_API_KEY=\n'
@@ -55,6 +60,12 @@ docker compose up -d --build
 
 Open **Profile** to see **Billing**. The meter shows recorded model tokens and standard-rate USD estimates per agent and across the installation. Filter by period, provider, or model, and expand **Recent runs** for details. Calls with missing usage or prices are flagged. Provider invoices remain authoritative. [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) · [OpenAI pricing](https://developers.openai.com/api/docs/pricing)
 
+## Connect GitHub
+
+Create a GitHub App with the read permissions you need for repository metadata, issues, or pull requests. Install it on the repositories you want to share. In **Vault**, add a **GitHub App** credential with the app client ID, installation ID, private key, and allowed repositories. Grant access to one or more agents. OpenBorg requests a short-lived token scoped to the repository and read operation each time an agent uses the connection. [GitHub App permissions](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app)
+
+The vault works when the server has a 32-byte hex `OPENBORG_VAULT_KEY`. If you’re upgrading an existing installation, generate one with `openssl rand -hex 32`, save it in `.env`, and recreate the API and dispatcher. Back up that key separately from the database. [Vault security](docs/SECURITY.md)
+
 ## Deploy on your server
 
 Start with the same Compose stack. Set `OPENBORG_ORIGIN` to the HTTPS URL you’ll use to sign in, then choose an ingress option.
@@ -69,9 +80,9 @@ OpenBorg currently targets a trusted, single owner. The agent has broad access t
 
 ## Roadmap
 
-**Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude and OpenAI, and the per-agent and total usage meter.
+**Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude and OpenAI, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub.
 
-**Planned** — More providers, a shared encrypted vault with Doppler support, automations, first-party connectors including GitHub, and custom MCP servers. The release roadmap includes desktop apps for macOS, Linux, and Windows, plus one-command Droplet and EC2 deploys. [Full roadmap](docs/ROADMAP.md)
+**Planned** — More providers, Doppler-backed credentials, automations, more first-party connectors, and custom MCP servers. The release roadmap includes desktop apps for macOS, Linux, and Windows, plus one-command Droplet and EC2 deploys. [Full roadmap](docs/ROADMAP.md)
 
 ## Tests
 

@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict'
+import { generateKeyPairSync, randomBytes, verify } from 'node:crypto'
+import { test } from 'node:test'
+import { githubApp, githubRead, githubRequest } from '../apps/control/github.ts'
+import { seal, unseal, vaultKey } from '../apps/control/vault-crypto.ts'
+
+test('vault ciphertext binds each secret to its credential ID and kind', () => {
+  const key = vaultKey(randomBytes(32).toString('hex'))!
+  const first = seal(key, 'a', 'secure_note', 'example secret ✓')
+  const second = seal(key, 'a', 'secure_note', 'example secret ✓')
+  assert.notDeepEqual(first, second)
+  assert.equal(unseal(key, 'a', 'secure_note', first), 'example secret ✓')
+  assert.throws(() => unseal(key, 'b', 'secure_note', first))
+  assert.throws(() => unseal(key, 'a', 'api_key', first))
+  first[25] ^= 1
+  assert.throws(() => unseal(key, 'a', 'secure_note', first))
+  assert.throws(() => vaultKey('not-a-valid-key'))
+})
+
+test('GitHub signs an App JWT, requests only the granted repository, and keeps tokens out of observations', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const app = githubApp.parse({
+    clientId: 'example-client', installationId: '1234', repositories: ['Example/Docs'],
+    privateKey: privateKey.export({ format: 'pem', type: 'pkcs8' }),
+  })
+  const args = githubRequest.parse({
+    connection: 'b64e015f-3ebe-4766-bf6f-a1918ac11261', repository: 'Example/Docs', operation: 'issues',
+  })
+  let count = 0
+  const send: typeof fetch = async (url, init) => {
+    count++
+    assert.equal(init?.redirect, 'error')
+    const auth = new Headers(init?.headers).get('authorization')
+    if (count === 1) {
+      assert.equal(url, 'https://api.github.com/app/installations/1234/access_tokens')
+      assert.deepEqual(JSON.parse(String(init?.body)), { repositories: ['docs'], permissions: { issues: 'read' } })
+      const [header, claims, signature] = auth!.slice(7).split('.')
+      assert.equal(JSON.parse(Buffer.from(claims, 'base64url').toString()).iss, 'example-client')
+      assert.ok(verify('RSA-SHA256', Buffer.from(header + '.' + claims), publicKey, Buffer.from(signature, 'base64url')))
+      return Response.json({ token: 'test-installation-token' })
+    }
+    assert.equal(url, 'https://api.github.com/repos/example/docs/issues?state=open&per_page=15')
+    assert.equal(auth, 'Bearer test-installation-token')
+    return Response.json([
+      { number: 12, title: 'Docs issue', html_url: 'https://github.com/example/docs/issues/12', updated_at: '2026-11-29', body: 'private body' },
+      { number: 14, title: 'Pull Request', html_url: 'https://github.com/example/docs/pull/14', updated_at: '2026-11-29', pull_request: {} },
+    ])
+  }
+  const signal = new AbortController().signal
+  await assert.rejects(githubRead(app, { ...args, repository: 'example/private' }, signal, send), /outside/)
+  assert.equal(count, 0)
+  const result = await githubRead(app, args, signal, send)
+  assert.deepEqual(JSON.parse(result).map((item: { number: number }) => item.number), [12])
+  assert.doesNotMatch(result, /test-installation-token|private body/)
+})

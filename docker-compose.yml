@@ -61,6 +61,7 @@ services:
       OPENBORG_ORIGIN: ${OPENBORG_ORIGIN:-http://localhost:4080}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-6}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6.2-sol}
+      OPENBORG_VAULT_KEY: ${OPENBORG_VAULT_KEY:-}
     ports:
       - "127.0.0.1:${OPENBORG_PORT:-4080}:4080"
     depends_on: &ready
@@ -83,6 +84,7 @@ services:
       RUNTIME_TOKEN: ${RUNTIME_RUN_TOKEN}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENBORG_VAULT_KEY: ${OPENBORG_VAULT_KEY:-}
     depends_on: *ready
 
 networks:

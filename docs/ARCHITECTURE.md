@@ -87,13 +87,13 @@ Use a thin Tauri desktop client for macOS, Linux, and Windows. The launcher open
 
 ## Vault, connectors, and MCP
 
-Keep a credential record with version, type, allowed actions and destination, per-agent grants, and either encrypted local secret material or a Doppler project/config/secret reference. Treat the built-in vault as the default and Doppler as a supported backend for shared credentials. Resolve a reference at use time inside the broker using a narrowly scoped read-only service token, and keep bootstrap tokens in the local encrypted vault. Audit actor, reference, action, and result. [Doppler service tokens](https://docs.doppler.com/docs/service-tokens)
+The vault stores versioned AES-GCM ciphertext, credential type, explicit per-agent grants, and an audit trail. The GitHub App connector checks the grant and repository at use time, then brokers a short-lived token specific to the read operation. Doppler project/config/secret references are planned. Treat the built-in vault as the default and Doppler as a supported backend for shared credentials. Resolve a reference at use time inside the broker using a narrowly scoped read-only service token, and keep bootstrap tokens in the local encrypted vault. Audit actor, reference, action, and result. [Doppler service tokens](https://docs.doppler.com/docs/service-tokens)
 
 First-class integrations use provider APIs through typed, provider-specific operations. Each connection has an operator-managed account, resource selectors and grant list. The broker holds OAuth refresh tokens, API keys, and Slack installation credentials. Tools receive scoped data responses and resource IDs. Begin with these actions.
 
 | Integration | Initial operations |
 | --- | --- |
-| GitHub | Connect a GitHub App installation, then read selected repositories, issues and pull requests. Authorize issue, comment and pull request writes separately. [GitHub App permissions](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app) |
+| GitHub | The GitHub App connector reads selected repository metadata, open issues and open pull requests. Repository selection and agent grants are enforced on every call. Issue, comment and pull request writes are planned with separate grants. [GitHub App permissions](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app) |
 | DigitalOcean | List scoped Droplets and retrieve Monitoring metrics. Cloud provisioning uses the operator's CLI identity separately. [Monitoring API](https://docs.digitalocean.com/products/monitoring/reference/api/) |
 | Cloudflare | Read selected zone data and traffic analytics with a zone-scoped token. [API tokens](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) · [Analytics API](https://developers.cloudflare.com/analytics/graphql-api/) |
 | New Relic | Run bounded NRQL queries against selected accounts via NerdGraph. [NerdGraph NRQL](https://docs.newrelic.com/docs/apis/nerdgraph/examples/nerdgraph-nrql-tutorial/) |

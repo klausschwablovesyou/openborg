@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { db, migrate } from './db.ts'
 import { passkeys } from './passkeys.ts'
 import { billing } from './billing.ts'
+import { vault } from './vault.ts'
 import type { Provider } from './usage.ts'
 import { runtime, RuntimeError, runtimeAuthorization, runtimeWs } from './runtime.ts'
 
@@ -110,6 +111,7 @@ async function issueSession(reply: FastifyReply) {
 }
 passkeys(app, publicOrigin, hashSession, issueSession)
 billing(app)
+vault(app)
 app.post('/api/logout', async (request, reply) => {
   const hash = hashSession(request.headers.cookie)
   await db.query('DELETE FROM owner_sessions WHERE token_hash = $1', [hash])

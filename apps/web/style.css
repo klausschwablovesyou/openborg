@@ -727,3 +727,26 @@ dialog::backdrop {
   align-items: end;
   gap: .65rem;
 }
+
+.vault-form,
+.vault-records {
+  display: grid;
+  gap: .65rem;
+  padding: .8rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.vault-records {
+  margin: 0;
+  list-style: none;
+}
+
+.vault-records li + li {
+  padding-top: .65rem;
+  border-top: 1px solid var(--line);
+}
+
+.vault-records .key-row {
+  margin: .25rem 0;
+}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { generateKeyPairSync } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import WebSocket from 'ws'
 
@@ -54,6 +55,7 @@ function websocket(path, prefix, send) {
 await until(() => fetch(origin + '/health').then(response => response.ok).catch(() => false), 'API')
 await call('/api/agents', undefined, { status: 401 })
 await call('/api/billing', undefined, { status: 401 })
+await call('/api/vault', undefined, { status: 401 })
 await call('/api/login', { password }, { status: 403, requestOrigin: 'https://untrusted.example' })
 await call('/api/login', { password })
 const agent = await call('/api/agents', { name: 'Smoke ' + Date.now() }, { status: 201 })
@@ -134,6 +136,27 @@ await call(base + '/profile', { profile: 'default' })
 await call(base + '/computer', { action: 'start' })
 await until(async () => (await call(base + '/computer')).status === 'running', 'default profile readiness', 75000)
 assert.equal((await runPrompt(base, profilePrompt)).output, profile, 'Switching back must restore the original session')
+
+const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs8' })
+const connection = await call('/api/vault', {
+  name: 'Smoke GitHub',
+  kind: 'github_app',
+  connection: { clientId: 'fixture', installationId: '1001', repositories: ['example/repo'], privateKey: pem },
+}, { status: 201 })
+const credentialPath = '/api/vault/' + connection.id
+const checked = await call('/api/vault')
+assert.ok(checked.enabled)
+assert.doesNotMatch(JSON.stringify(checked), /BEGIN PRIVATE KEY/)
+assert.deepEqual(checked.credentials.find(item => item.id === connection.id).metadata.repositories, ['example/repo'])
+const githubPrompt = 'Check whether GitHub is available.'
+assert.equal((await runPrompt(base, githubPrompt)).output, 'GitHub is unavailable.')
+await call(credentialPath + '/grants', { agent: agent.id, allow: true })
+assert.equal((await runPrompt(base, githubPrompt)).output, 'GitHub is available.')
+await call(credentialPath + '/revoke', {})
+assert.equal((await runPrompt(base, githubPrompt)).output, 'GitHub is unavailable.')
+await call(credentialPath + '/grants', { agent: agent.id, allow: true }, { status: 404 })
+const history = (await call('/api/vault')).audit.filter(event => event.name === 'Smoke GitHub')
+assert.deepEqual(history.map(event => event.action), ['revoked', 'granted', 'created'])
 
 await call(secondPath + '/computer', { action: 'stop' })
 await call(base + '/computer', { action: 'stop' })

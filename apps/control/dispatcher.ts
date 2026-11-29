@@ -5,6 +5,7 @@ import { runClaude } from './claude.ts'
 import { runOpenAI } from './openai.ts'
 import type { ToolResult } from './model-tools.ts'
 import { summarizeUsage, type Provider } from './usage.ts'
+import { githubConnections, useGitHub } from './vault.ts'
 import { db, migrate } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 
@@ -49,7 +50,7 @@ async function execute(run: Run) {
     `, [run.agent_id, run.browser_profile])
     const runModel = run.provider === 'openai' ? runOpenAI : runClaude
     await runModel({
-      model: run.model, instructions: run.instructions, signal,
+      model: run.model, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
       history: [...history.rows.reverse().flatMap(record => [
         { role: 'user' as const, content: record.prompt },
         { role: 'assistant' as const, content: record.output || '(No response)' },
@@ -72,6 +73,7 @@ async function execute(run: Run) {
       tool: async (name, input) => {
         signal.throwIfAborted()
         await db.query('UPDATE runs SET activity = array_append(activity, $2) WHERE id = $1', [run.id, name])
+        if (name === 'github') return useGitHub(run.agent_id, input, signal)
         try {
           const result = await runtime<ToolResult>(base + '/tools/' + key, 'POST', { ...input, name })
           signal.throwIfAborted()

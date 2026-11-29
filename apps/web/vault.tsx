@@ -1,0 +1,110 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+
+const labels = {
+  github_app: 'GitHub App',
+  api_key: 'API key',
+  website_login: 'Website login',
+  ssh_key: 'SSH key',
+  oauth: 'OAuth credential',
+  environment: 'Environment variable',
+  secure_note: 'Secure note',
+}
+type Kind = keyof typeof labels
+type Agent = { id: string; name: string }
+type Vault = {
+  enabled: boolean
+  credentials: {
+    id: string; name: string; kind: Kind; metadata: { repositories?: string[] }; revoked_at: string | null; grants: string[]
+  }[]
+  audit: { id: string; name: string; action: string; detail: string; agent: string; created_at: string }[]
+}
+
+export function Vault({ agents, close, request }: {
+  agents: Agent[]; close: () => void; request: <T>(path: string, data?: unknown) => Promise<T>
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [vault, setVault] = useState<Vault>()
+  const [adding, setAdding] = useState(false)
+  const [kind, setKind] = useState<Kind>('github_app')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const refresh = async () => setVault(await request<Vault>('/vault'))
+  useEffect(() => {
+    dialog.current?.showModal()
+    refresh().catch(failure => setError(failure.message))
+  }, [])
+
+  async function update(action: () => Promise<void>) {
+    setBusy(true)
+    setError('')
+    try { await action(); await refresh() }
+    catch (failure) { setError((failure as Error).message) }
+    finally { setBusy(false) }
+  }
+  function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const get = (key: string) => String(form.get(key) ?? '')
+    const data = kind === 'github_app' ? {
+      connection: {
+        clientId: get('clientId'), installationId: get('installationId'),
+        repositories: get('repositories').split(/[\s,]+/).filter(Boolean), privateKey: get('privateKey'),
+      },
+    } : { value: get('value') }
+    void update(async () => {
+      await request('/vault', { name: get('name'), kind, ...data })
+      setAdding(false)
+    })
+  }
+
+  return <dialog className="billing" ref={dialog} onCancel={close} aria-labelledby="vault-title">
+    <div className="create-form">
+      <div className="key-row"><h2 id="vault-title">Vault</h2><button onClick={close}>Close</button></div>
+      {error && <p role="alert" className="error">{error}</p>}
+      {vault ? !vault.enabled ? <p>Set the vault key on your server to enable encrypted credentials.</p> : <>
+        <p>Grant agents access to the connections they need. Credentials stay encrypted on your server.</p>
+        {!adding && <div><button className="primary" onClick={() => setAdding(true)}>Add credential</button></div>}
+        {adding && <form className="vault-form" onSubmit={add}>
+          <label>Name<input name="name" maxLength={80} placeholder="Work GitHub" required /></label>
+          <label>Credential type<select aria-label="Credential type" value={kind} onChange={event => setKind(event.target.value as Kind)}>
+            {Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label>
+          {kind === 'github_app' ? <>
+            <label>App client ID<input name="clientId" maxLength={100} required /></label>
+            <label>Installation ID<input name="installationId" inputMode="numeric" maxLength={19} required /></label>
+            <label>Repositories<textarea name="repositories" placeholder="owner/repository" rows={2} required /></label>
+            <label>App private key<textarea name="privateKey" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>
+          </> : <label>Secret value<textarea name="value" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>}
+          <div className="actions"><button type="button" onClick={() => setAdding(false)}>Cancel</button><button className="primary" disabled={busy}>Save credential</button></div>
+        </form>}
+        {vault.credentials.length ? <ul className="vault-records">{vault.credentials.map(item => <li key={item.id}>
+          <div className="key-row">
+            <div><h3>{item.name}</h3><p>{labels[item.kind]}</p></div>
+            {item.revoked_at ? <span className="chip">Revoked</span> :
+              <button disabled={busy} onClick={() => {
+                if (confirm('Revoke ' + item.name + '?')) void update(async () => { await request('/vault/' + item.id + '/revoke', {}) })
+              }}>Revoke credential</button>}
+          </div>
+          {item.metadata.repositories?.length ? <p>{item.metadata.repositories.join(', ')}</p> : null}
+          {!item.revoked_at && <details>
+            <summary>Agent access{item.grants.length ? ' · ' + item.grants.length : ''}</summary>
+            {agents.length ? agents.map(agent => {
+              const allowed = item.grants.includes(agent.id)
+              return <div className="key-row" key={agent.id}><span>{agent.name}</span><button disabled={busy}
+                aria-label={(allowed ? 'Remove access for ' : 'Grant access to ') + agent.name} onClick={() => update(async () => {
+                  await request('/vault/' + item.id + '/grants', { agent: agent.id, allow: !allowed })
+                })}>{allowed ? 'Remove access' : 'Grant access'}</button></div>
+            }) : <p>Create an agent to grant access.</p>}
+          </details>}
+        </li>)}</ul> : <p>No credentials saved.</p>}
+        {vault.audit.length > 0 && <details>
+          <summary>Recent activity</summary>
+          <ul className="vault-records">{vault.audit.map(event => <li key={event.id}>
+            <span>{event.name} · {event.action.replaceAll('_', ' ')}{event.agent ? ' · ' + event.agent : ''}</span>
+            <p>{new Date(event.created_at).toLocaleString()}{event.detail ? ' · ' + event.detail : ''}</p>
+          </li>)}</ul>
+        </details>}
+      </> : <p role="status">Loading vault…</p>}
+    </div>
+  </dialog>
+}

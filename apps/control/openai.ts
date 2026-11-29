@@ -1,11 +1,11 @@
 import OpenAI from 'openai'
 import type { Response, ResponseInput } from 'openai/resources/responses/responses'
-import { tools, systemPrompt, type ModelTurn } from './model-tools.ts'
+import { availableTools, systemPrompt, type ModelTurn } from './model-tools.ts'
 
 export async function runOpenAI(turn: ModelTurn, client?: OpenAI) {
   const api = client ?? new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 60000, maxRetries: 0 })
   const input: ResponseInput = [...turn.history]
-  const instructions = systemPrompt(turn.instructions)
+  const instructions = systemPrompt(turn)
   for (let round = 0; round < 12; round++) {
     turn.signal.throwIfAborted()
     await turn.beginCall(round)
@@ -14,7 +14,7 @@ export async function runOpenAI(turn: ModelTurn, client?: OpenAI) {
       max_output_tokens: 4096, parallel_tool_calls: false,
       include: ['reasoning.encrypted_content'],
       input,
-      tools: tools.map(tool => ({
+      tools: availableTools(turn).map(tool => ({
         type: 'function', name: tool.name, description: tool.description, parameters: tool.input_schema, strict: false,
       })),
     }, { signal: turn.signal })

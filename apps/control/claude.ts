@@ -1,11 +1,12 @@
 import Anthropic from '@anthropic-ai/sdk'
 
-import { tools, systemPrompt, type ModelTurn } from './model-tools.ts'
+import { availableTools, systemPrompt, type ModelTurn } from './model-tools.ts'
 
 export async function runClaude(turn: ModelTurn, client?: Anthropic) {
   const api = client ?? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: 60000, maxRetries: 0 })
   const messages: Anthropic.MessageParam[] = [...turn.history]
-  const system = systemPrompt(turn.instructions)
+  const system = systemPrompt(turn)
+  const tools = availableTools(turn)
   for (let round = 0; round < 12; round++) {
     turn.signal.throwIfAborted()
     await turn.beginCall(round)
