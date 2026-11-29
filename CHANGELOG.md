@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.7.0
+
+- Added commit-pinned DigitalOcean Droplet and AWS EC2 provisioning commands with a dry-run option.
+- Added checksum-verified backup and restore for PostgreSQL and agent volumes, with a disposable Linux CI restore test.
+
 ## 0.6.0
 
 - Added Doppler-backed GitHub and Slack credentials with resolution at use time.

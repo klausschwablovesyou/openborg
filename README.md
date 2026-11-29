@@ -16,7 +16,7 @@
 
 ## Every agent gets its own computer
 
-OpenBorg runs each agent in a separate Linux container with its own desktop, network, terminal, workspace, and Chromium profile. Two agents can sign in to the same site under different accounts without sharing cookies or local storage. Within an agent, named profiles keep different identities separate on the same desktop. CI checks that browser sessions survive restarts and stay isolated across agents and named profiles. [Security model](docs/SECURITY.md)
+**Run two agents side by side, each signed in to the same site with a different account.** Each agent gets a dedicated Linux container with its own desktop, network, terminal, workspace, and Chromium data. Cookies and local storage stay with that agent. Within one agent, switch between named Chromium profiles to keep work and personal logins separate. CI verifies that browser sessions survive restarts and stay isolated across agents and named profiles. [Security model](docs/SECURITY.md)
 
 ## Give your AI a computer
 
@@ -76,7 +76,9 @@ A webhook uses its own Bearer token and an `Idempotency-Key` for each delivery. 
 
 ## Deploy on your server
 
-Start with the same Compose stack. Set `OPENBORG_ORIGIN` to the HTTPS URL you’ll use to sign in, then choose an ingress option.
+Provision a Droplet or EC2 VM with `bin/openborg deploy droplet agents.example.com` or `bin/openborg deploy ec2 agents.example.com`. The [deployment guide](docs/DEPLOYMENT.md) covers prerequisites, DNS, backups and recovery.
+
+On an existing server, start with the same Compose stack. Set `OPENBORG_ORIGIN` to the HTTPS URL you’ll use to sign in, then choose an ingress option.
 
 | Access | Setup |
 | --- | --- |
@@ -90,7 +92,7 @@ OpenBorg currently targets a trusted, single owner. The agent has broad access t
 
 **Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude and OpenAI, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub, background automations, Doppler-backed GitHub and Slack credentials, and Slack status notifications.
 
-**Planned** — More providers, more credential brokers and notification channels, additional first-party connectors, and custom MCP servers. The release roadmap includes desktop apps for macOS, Linux, and Windows, plus one-command Droplet and EC2 deploys. [Full roadmap](docs/ROADMAP.md)
+**Planned** — More providers, more credential brokers and notification channels, additional first-party connectors, and custom MCP servers. The release roadmap includes desktop apps for macOS, Linux, and Windows, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
 
 ## Tests
 

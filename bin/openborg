@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$repo"
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null || fail "Install $1 first."; }
+usage() {
+  cat <<'TEXT'
+Usage
+  bin/openborg deploy droplet example.com [--dry-run]
+  bin/openborg deploy ec2 example.com [--dry-run]
+  bin/openborg backup DIRECTORY
+  bin/openborg restore DIRECTORY
+TEXT
+}
+
+deploy() {
+  local provider=${1:-} domain=${2:-} mode=${3:-}
+  [[ $# == 2 || ( $# == 3 && "$mode" == --dry-run ) ]] || fail 'Specify a provider and DNS hostname.'
+  [[ "$provider" == droplet || "$provider" == ec2 ]] || fail 'Supported providers are droplet and ec2.'
+  [[ "$domain" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$ && ${#domain} -le 253 ]] || fail 'Enter a DNS hostname without a scheme or path.'
+  local ref=${OPENBORG_REF:-$(git rev-parse HEAD)}
+  [[ "$ref" =~ ^[a-f0-9]{40}$ ]] || fail 'OPENBORG_REF must be a published Git commit hash.'
+  need openssl
+  local hash name userdata ip id matched ssh_user
+  hash=$(printf '%s' "$domain" | openssl dgst -sha256 | awk '{print substr($NF,1,12)}')
+  name="openborg-$hash"
+  userdata=$(mktemp "${TMPDIR:-/tmp}/openborg-init.XXXXXX")
+  trap '[[ -z "${deployment_init:-}" ]] || unlink "$deployment_init"' EXIT
+  deployment_init=$userdata
+  chmod 0600 "$userdata"
+  {
+    printf '#!/usr/bin/env bash\nOPENBORG_DOMAIN=%q\nOPENBORG_REF=%q\n' "$domain" "$ref"
+    tail -n +2 infrastructure/deployment/bootstrap.sh
+  } > "$userdata"
+  if [[ "$mode" == --dry-run ]]; then
+    cat "$userdata"
+    return
+  fi
+  if [[ "$provider" == droplet ]]; then
+    need doctl
+    local ssh_key=${DO_SSH_KEY:?Set DO_SSH_KEY to a DigitalOcean SSH key ID or fingerprint}
+    ssh_user=root
+    matched=$(doctl compute droplet list --tag-name openborg --format Name,PublicIPv4 --no-header | awk -v target="$name" '$1==target {print $2}')
+    [[ "$matched" != *$'\n'* ]] || fail 'Several OpenBorg droplets have this name.'
+    if [[ -n "$matched" ]]; then ip=$matched
+    else
+      ip=$(doctl compute droplet create "$name" --region "${DO_REGION:-nyc3}" --size "${DO_SIZE:-s-2vcpu-4gb}" \
+        --image ubuntu-24-04-x64 --tag-name openborg --ssh-keys "$ssh_key" --user-data-file "$userdata" \
+        --format PublicIPv4 --no-header --wait)
+    fi
+  else
+    need aws
+    local region=${AWS_REGION:?Set AWS_REGION} subnet=${AWS_SUBNET_ID:?Set AWS_SUBNET_ID}
+    local group=${AWS_SECURITY_GROUP_ID:?Set AWS_SECURITY_GROUP_ID} ssh_key=${AWS_KEY_NAME:?Set AWS_KEY_NAME}
+    ssh_user=ubuntu
+    local ami
+    matched=$(aws ec2 describe-instances --region "$region" --filters "Name=tag:Name,Values=$name" \
+      'Name=instance-state-name,Values=pending,running,stopping,stopped' --query 'Reservations[].Instances[].InstanceId' --output text)
+    [[ "$matched" != *$'\t'* && "$matched" != *$'\n'* ]] || fail 'Several OpenBorg EC2 instances have this name.'
+    if [[ -n "$matched" && "$matched" != None ]]; then id=$matched
+    else
+      ami=$(aws ssm get-parameter --region "$region" --name /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
+        --query Parameter.Value --output text)
+      id=$(aws ec2 run-instances --region "$region" --image-id "$ami" --subnet-id "$subnet" --security-group-ids "$group" \
+        --instance-type "${AWS_INSTANCE_TYPE:-t3.medium}" --key-name "$ssh_key" --associate-public-ip-address \
+        --client-token "$name" --metadata-options HttpTokens=required,HttpPutResponseHopLimit=1 \
+        --block-device-mappings 'DeviceName=/dev/sda1,Ebs={VolumeSize=50,VolumeType=gp3,Encrypted=true}' \
+        --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$name},{Key=Application,Value=OpenBorg}]" \
+        --user-data "file://$userdata" --query 'Instances[0].InstanceId' --output text)
+    fi
+    aws ec2 wait instance-running --region "$region" --instance-ids "$id"
+    ip=$(aws ec2 describe-instances --region "$region" --instance-ids "$id" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+  fi
+  [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'The server has no public IPv4 address yet.'
+  printf 'Point %s to %s.\nOpenBorg URL: https://%s\nSSH: %s@%s\nCheck first-boot progress with sudo cloud-init status --wait. The owner password is in /opt/openborg/.env.\n' \
+    "$domain" "$ip" "$domain" "$ssh_user" "$ip"
+}
+
+quiesced() {
+  need docker
+  local active
+  active=$(docker compose ps --status running --services)
+  if printf '%s\n' "$active" | grep -Eq '^(api|dispatcher|runtime)$'; then
+    fail 'Stop api, dispatcher, and runtime before backing up or restoring.'
+  fi
+  [[ -z "$(docker ps --filter label=org.openborg.agent --format '{{.ID}}')" ]] || fail 'Stop all OpenBorg agent computers first.'
+  printf '%s\n' "$active" | grep -qx db || fail 'Start the db Compose service.'
+}
+
+volume_name() {
+  [[ "$1" =~ ^openborg-(home|workspace)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+}
+checksum() {
+  if command -v sha256sum >/dev/null; then sha256sum "$@"
+  else shasum -a 256 "$@"; fi
+}
+
+backup() {
+  [[ $# == 1 ]] || fail 'Specify a new backup directory.'
+  quiesced
+  local dest=$1 volume archive
+  umask 077
+  mkdir -m 700 -- "$dest"
+  local files=(database.dump)
+  docker compose exec -T db pg_dump -U openborg -Fc -d openborg > "$dest/database.dump"
+  while IFS= read -r volume; do
+    volume_name "$volume" || continue
+    archive="$volume.tar.gz"
+    docker run --rm --network none --read-only --entrypoint tar \
+      --mount "type=volume,src=$volume,dst=/volume,readonly" postgres:18-alpine -czf - -C /volume . > "$dest/$archive"
+    files+=("$archive")
+  done < <(docker volume ls --format '{{.Name}}')
+  (cd "$dest" && checksum "${files[@]}" > SHA256SUMS)
+  printf 'Backup saved in %s. Store your .env and vault key separately.\n' "$dest"
+}
+
+restore() {
+  [[ $# == 1 ]] || fail 'Specify a backup directory.'
+  quiesced
+  local dest=$1 report digest file volume
+  [[ -f "$dest/SHA256SUMS" && ! -L "$dest/SHA256SUMS" ]] || fail 'This backup is missing a checksum manifest.'
+  report=$(docker compose exec -T db psql -U openborg -d openborg -tAc "SELECT count(*) FROM pg_tables WHERE schemaname='public'")
+  [[ "$report" == 0 ]] || fail 'Restore requires a fresh database with no OpenBorg tables.'
+  local volumes=() seen_db=false
+  while read -r digest file; do
+    [[ "$digest" =~ ^[a-f0-9]{64}$ && -f "$dest/$file" && ! -L "$dest/$file" ]] || fail 'Invalid backup manifest.'
+    if [[ "$file" == database.dump && "$seen_db" == false ]]; then
+      seen_db=true
+    elif [[ "$file" == *.tar.gz ]] && volume_name "${file%.tar.gz}"; then
+      volume=${file%.tar.gz}
+      [[ " ${volumes[*]} " != *" $volume "* ]] || fail "Duplicate volume: $volume"
+      docker volume inspect "$volume" >/dev/null 2>&1 && fail "Volume already exists: $volume"
+      volumes+=("$volume")
+    else
+      fail 'Invalid backup filename.'
+    fi
+  done < "$dest/SHA256SUMS"
+  [[ "$seen_db" == true ]] || fail 'Backup contains no database dump.'
+  (cd "$dest" && checksum -c SHA256SUMS)
+  local restored=()
+  for volume in "${volumes[@]}"; do
+    docker volume create "$volume" >/dev/null
+    restored+=("$volume")
+    if ! docker run --rm -i --network none --read-only --entrypoint tar \
+      --mount "type=volume,src=$volume,dst=/volume" postgres:18-alpine -xzf - -C /volume < "$dest/$volume.tar.gz"; then
+      docker volume rm "${restored[@]}" >/dev/null
+      fail 'Failed to restore a volume.'
+    fi
+  done
+  if ! docker compose exec -T db pg_restore -U openborg -d openborg --exit-on-error --single-transaction --no-owner --no-privileges < "$dest/database.dump"; then
+    if (("${#restored[@]}")); then docker volume rm "${restored[@]}" >/dev/null; fi
+    fail 'Failed to restore the database.'
+  fi
+  printf 'Restore complete. Configure the original vault key before starting the API and dispatcher.\n'
+}
+
+case ${1:-} in
+  deploy) shift; deploy "$@" ;;
+  backup) shift; backup "$@" ;;
+  restore) shift; restore "$@" ;;
+  -h|--help|help|'') usage ;;
+  *) usage >&2; exit 1 ;;
+esac

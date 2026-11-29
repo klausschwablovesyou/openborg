@@ -29,6 +29,10 @@ jobs:
           node --env-file=.env tests/smoke.mjs
       - name: Test the workspace in Chromium
         run: node --env-file=.env --test tests/browser.test.mjs
+      - name: Back up and restore the disposable deployment
+        env:
+          OPENBORG_TEST_RUNNER: ${{ runner.environment }}
+        run: bash tests/backup.sh
       - name: Diagnose a failed run
         if: failure()
         run: |
