@@ -459,7 +459,11 @@ function App() {
   const [agents, setAgents] = useState<Agent[]>()
   const [manageKeys, setManageKeys] = useState(false)
   const [billing, setBilling] = useState(false)
-  const [vault, setVault] = useState(false)
+  const [googleResult, setGoogleResult] = useState(() => new URLSearchParams(location.search).get('vault') ?? undefined)
+  const [vault, setVault] = useState(!!googleResult)
+  useEffect(() => {
+    if (googleResult) history.replaceState(null, '', location.pathname)
+  }, [googleResult])
   const [automations, setAutomations] = useState(false)
   const [downloads, setDownloads] = useState(false)
   const [current, setCurrent] = useState('')
@@ -529,7 +533,7 @@ function App() {
       <button className="primary" onClick={() => setCreate(true)}>Create agent</button>
     </div>}
     {automations && <Automations agents={agents} close={() => setAutomations(false)} request={api} />}
-    {vault && <Vault close={() => setVault(false)} agents={agents} request={api} />}
+    {vault && <Vault close={() => { setVault(false); setGoogleResult(undefined) }} agents={agents} request={api} googleResult={googleResult} />}
     {billing && <Billing close={() => setBilling(false)} />}
     {downloads && <DownloadDesktop close={() => setDownloads(false)} request={api} />}
     {manageKeys && <ManagePasskeys close={() => setManageKeys(false)} />}

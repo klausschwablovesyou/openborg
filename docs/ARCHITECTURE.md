@@ -110,6 +110,8 @@ The egress proxy can limit each public HTTP request and HTTPS CONNECT target to 
 
 The vault stores versioned AES-GCM ciphertext, credential type, explicit per-agent grants, and an audit trail. The GitHub App connector checks the grant and repository at use time, then brokers a short-lived token for the read operation. GitHub, Slack, Cloudflare, DigitalOcean and New Relic can use encrypted references to Doppler or OpenBao KV v2. The connector broker resolves only the referenced field after checking the grant. The operator configures scoped read-only service tokens in the control plane. [Doppler service tokens](https://docs.doppler.com/docs/service-tokens) · [OpenBao KV v2](https://openbao.org/docs/secrets/kv/kv-v2/)
 
+The Google consent flow uses a server-configured OAuth client, PKCE, and a short-lived single-use state bound to the owner's session and callback cookie. The callback seals the refresh token in the vault. The owner grants access separately.
+
 First-class integrations use provider APIs through typed, provider-specific operations. Each connection has an operator-managed account, resource selectors and grant list. The broker holds OAuth refresh tokens, API keys, and Slack installation credentials. Tools receive scoped data responses and resource IDs. Begin with these actions.
 
 | Integration | Initial operations |

@@ -32,27 +32,31 @@ type Agent = { id: string; name: string }
 type Vault = {
   enabled: boolean
   openbao?: boolean
+  googleOAuth?: boolean
   credentials: {
     id: string; name: string; kind: Kind; metadata: { repositories?: string[]; channels?: string[]; resources?: string[]; tool?: string; source?: Source }; revoked_at: string | null; grants: string[]
   }[]
   audit: { id: string; name: string; action: string; detail: string; agent: string; created_at: string }[]
 }
 
-export function Vault({ agents, close, request }: {
-  agents: Agent[]; close: () => void; request: <T>(path: string, data?: unknown) => Promise<T>
+export function Vault({ agents, close, request, googleResult }: {
+  agents: Agent[]; close: () => void; googleResult?: string; request: <T>(path: string, data?: unknown) => Promise<T>
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [vault, setVault] = useState<Vault>()
   const [adding, setAdding] = useState(false)
+  const [manualGoogle, setManualGoogle] = useState(false)
   const [kind, setKind] = useState<Kind>('github_app')
   const [source, setSource] = useState<Source>('vault')
-  const [verified, setVerified] = useState('')
+  const [verified, setVerified] = useState(googleResult === 'google-connected' ? 'Google account connected. Grant it to an agent when you’re ready.' : '')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(googleResult === 'google-failed' ? 'Google could not connect. Check the app setup and try again.' : '')
   const [mcpTools, setMcpTools] = useState<MCPTool[]>()
   const [selectedMcp, setSelectedMcp] = useState('')
   const cloud = isCloudKind(kind) ? cloudServices[kind] : undefined
   const google = isGoogleKind(kind) ? googleServices[kind] : undefined
+  const desktop = /Electron\//i.test(navigator.userAgent)
+  const connectGoogle = google && vault?.googleOAuth && !desktop && !manualGoogle
   const tool = mcpTools?.find(item => item.name === selectedMcp)
   const refresh = async () => setVault(await request<Vault>('/vault'))
   useEffect(() => {
@@ -71,6 +75,16 @@ export function Vault({ agents, close, request }: {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
     const get = (key: string) => String(form.get(key) ?? '')
+    const googleResources = () => get('resources').split(/\r?\n/).map(value => value.trim()).filter(Boolean)
+    if (connectGoogle) {
+      void update(async () => {
+        const result = await request<{ url: string }>('/vault/google/start', {
+          name: get('name'), kind, resources: googleResources(), allowModelProcessing: form.has('googleModelConsent'),
+        })
+        window.location.assign(result.url)
+      })
+      return
+    }
     const reference = source === 'doppler' ? { doppler: {
       token: get('dopplerToken'), project: get('dopplerProject'), config: get('dopplerConfig'), secret: get('dopplerSecret'),
     } } : source === 'openbao' ? { openbao: {
@@ -95,7 +109,7 @@ export function Vault({ agents, close, request }: {
     } : google ? {
       google: {
         clientId: get('googleClientId'), clientSecret: get('googleClientSecret'), refreshToken: get('googleRefreshToken'),
-        resources: get('resources').split(/\r?\n/).map(value => value.trim()).filter(Boolean),
+        resources: googleResources(),
         allowModelProcessing: form.has('googleModelConsent'),
       },
     } : kind === 'mcp' && tool ? {
@@ -121,6 +135,7 @@ export function Vault({ agents, close, request }: {
           <label>Name<input name="name" maxLength={80} placeholder="Work GitHub" required /></label>
           <label>Credential type<select aria-label="Credential type" disabled={busy} value={kind} onChange={event => {
             setKind(event.target.value as Kind)
+            setManualGoogle(false)
             setMcpTools(undefined)
             setSelectedMcp('')
           }}>
@@ -139,10 +154,14 @@ export function Vault({ agents, close, request }: {
           {cloud && <label>{cloud.resource}<textarea name="resources" placeholder={cloud.example} rows={2} required /></label>}
           {google && <>
             <label>{google.resource}<textarea name="resources" placeholder={google.example} rows={2} required /></label>
-            <p>Enter one resource per line. Use a Google OAuth client with the <code>{google.scope}</code> scope.</p>
-            <label>OAuth client ID<input name="googleClientId" maxLength={230} required /></label>
-            <label>OAuth client secret<input type="password" name="googleClientSecret" autoComplete="off" maxLength={500} required /></label>
-            <label>Refresh token<input type="password" name="googleRefreshToken" autoComplete="off" maxLength={2500} required /></label>
+            <p>Enter one resource per line.</p>
+            {connectGoogle ? <div><button type="button" onClick={() => setManualGoogle(true)}>Use refresh token</button></div> : <>
+              <p>{desktop && vault.googleOAuth ? 'Open this workspace in your browser to connect with Google.' : <>Use a Google client with the <code>{google.scope}</code> scope.</>}</p>
+              <label>OAuth client ID<input name="googleClientId" maxLength={230} required /></label>
+              <label>OAuth client secret<input type="password" name="googleClientSecret" autoComplete="off" maxLength={500} required /></label>
+              <label>Refresh token<input type="password" name="googleRefreshToken" autoComplete="off" maxLength={2500} required /></label>
+              {vault.googleOAuth && !desktop && <div><button type="button" onClick={() => setManualGoogle(false)}>Connect with Google instead</button></div>}
+            </>}
             <label className="checkbox-label"><input type="checkbox" name="googleModelConsent" required />Allow granted agents’ model providers to process data from these resources for my tasks</label>
           </>}
           {kind === 'new_relic' && <label>Region<select name="region"><option value="US">US</option><option value="EU">EU</option></select></label>}
@@ -185,7 +204,7 @@ export function Vault({ agents, close, request }: {
               : kind === 'slack_bot' ? <label>Slack bot token<input type="password" name="botToken" autoComplete="off" maxLength={404} required /></label>
               : <label>API token<input type="password" name="cloudToken" autoComplete="off" maxLength={500} required /></label>}
           </> : !google && kind !== 'mcp' && <label>Secret value<textarea name="value" rows={4} maxLength={12000} autoComplete="off" spellCheck={false} required /></label>}
-          <div className="actions"><button type="button" onClick={() => { setAdding(false); setMcpTools(undefined); setSelectedMcp('') }}>Cancel</button><button className="primary" disabled={busy || (kind === 'mcp' && !tool)}>Save credential</button></div>
+          <div className="actions"><button type="button" onClick={() => { setAdding(false); setManualGoogle(false); setMcpTools(undefined); setSelectedMcp('') }}>Cancel</button><button className="primary" disabled={busy || (kind === 'mcp' && !tool)}>{connectGoogle ? 'Connect Google' : 'Save credential'}</button></div>
         </form>}
         {vault.credentials.length ? <ul className="vault-records">{vault.credentials.map(item => <li key={item.id}>
           <div className="key-row">

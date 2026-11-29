@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { openaiFixture } from './openai-fixture.mjs'
 import { geminiFixture } from './gemini-fixture.mjs'
@@ -33,6 +34,21 @@ createServer(async (request, response) => {
   }
   if (request.method === 'GET' && request.url === '/slack/recovery-observations') {
     return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ lostSlackRequests }))
+  }
+  if (request.method === 'POST' && request.url === '/google/token') {
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    const form = new URLSearchParams(Buffer.concat(chunks).toString())
+    const verifier = form.get('code_verifier') ?? ''
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    if (form.get('code') !== 'google-code-fixture:' + challenge || form.get('grant_type') !== 'authorization_code' ||
+        !/^[a-f0-9]{64}$/.test(verifier) ||
+        form.get('client_secret') !== 'fixture-google-oauth-secret') {
+      return response.writeHead(400).end()
+    }
+    return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+      refresh_token: 'fixture-encrypted-google-refresh-token', scope: 'https://www.googleapis.com/auth/spreadsheets.readonly',
+    }))
   }
   const gemini = request.url.startsWith('/v1/models/gemini-3.8-flash:streamGenerateContent?')
   if (!gemini && !['/v1/messages', '/v1/responses', '/slack/chat.postMessage'].includes(request.url)) return response.writeHead(404).end()

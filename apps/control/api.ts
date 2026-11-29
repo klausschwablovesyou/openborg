@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { db, migrate } from './db.ts'
 import { passkeys } from './passkeys.ts'
 import { billing } from './billing.ts'
+import { googleAuthorization, googleCallback } from './google-oauth.ts'
 import { vault } from './vault.ts'
 import { automations } from './automations.ts'
 import { defaultModel, providerIds, type Provider } from './providers.ts'
@@ -127,7 +128,7 @@ app.addHook('onRequest', async (request, reply) => {
   }
 })
 
-const publicPaths = new Set(['/api/login', '/api/passkeys/auth/start', '/api/passkeys/auth/finish'])
+const publicPaths = new Set(['/api/login', '/api/passkeys/auth/start', '/api/passkeys/auth/finish', googleCallback])
 
 app.post('/api/login', async (request, reply) => {
   const { password } = z.object({ password: z.string().max(1000) }).parse(request.body)
@@ -146,7 +147,7 @@ async function issueSession(reply: FastifyReply) {
 }
 passkeys(app, publicOrigin, hashSession, issueSession)
 billing(app)
-vault(app)
+vault(app, googleAuthorization(app, publicOrigin, hashSession))
 automations(app)
 app.post('/api/logout', async (request, reply) => {
   const hash = hashSession(request.headers.cookie)

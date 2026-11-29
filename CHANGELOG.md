@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.22.0
+
+- Added browser-based Google OAuth for the existing read connectors using the operator’s OAuth client.
+- Added a Chromium test for the consent callback, PKCE, encrypted token custody, and prevention of callback replay.
+
 ## 0.21.0
 
 - Added an exact hostname allowlist for worker HTTP and HTTPS egress.

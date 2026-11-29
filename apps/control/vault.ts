@@ -9,8 +9,8 @@ import { slackConnection, slackHistory, slackRequest, type SlackConnection } fro
 import { githubConnection, githubRead, githubRequest, resolvedGitHubApp, validateGitHubKey } from './github.ts'
 import { cloudConnection, cloudRead, validCloudResource } from './cloud.ts'
 import { isCloudKind } from './cloud-kinds.ts'
-import { googleConnection, googleRead, validGoogleResource } from './google.ts'
-import { isGoogleKind } from './google-kinds.ts'
+import { googleConnection, googleRead, validGoogleResource, type GoogleConnection } from './google.ts'
+import { isGoogleKind, type GoogleKind } from './google-kinds.ts'
 import { serviceKinds, services, type ServiceKind } from './service-kinds.ts'
 import { discoverMCP, invokeMCP, mcpEndpoint, MCPChanged, mcpRegistration, mcpServer, type MCPTool } from './mcp.ts'
 import { openbaoConfigured } from './openbao.ts'
@@ -46,7 +46,19 @@ async function transaction<T>(work: (client: PoolClient) => Promise<T>) {
   }
 }
 
-export function vault(app: FastifyInstance) {
+export async function storeGoogleConnection(kind: GoogleKind, name: string, connection: GoogleConnection) {
+  const id = randomUUID()
+  await transaction(async client => {
+    await client.query('INSERT INTO vault_credentials (id,name,kind,sealed,metadata) VALUES ($1,$2,$3,$4,$5)', [
+      id, name, kind, seal(requireKey(), id, kind, JSON.stringify(connection)),
+      { resources: connection.resources, source: 'vault', allowModelProcessing: true },
+    ])
+    await audit(client, 'created', id)
+  })
+  return { id, name, kind }
+}
+
+export function vault(app: FastifyInstance, googleOAuth: boolean) {
   app.post('/api/vault/mcp/discover', async request => {
     requireKey()
     const server = mcpServer.parse(request.body)
@@ -65,7 +77,7 @@ export function vault(app: FastifyInstance) {
       `),
       db.query('SELECT a.id, a.action, a.created_at, a.detail, c.name, g.name AS agent FROM vault_audit a JOIN vault_credentials c ON c.id = a.credential_id LEFT JOIN agents g ON g.id = a.agent_id ORDER BY a.id DESC LIMIT 50'),
     ])
-    return { enabled: true, openbao: openbaoConfigured(), credentials: credentials.rows, audit: events.rows }
+    return { enabled: true, openbao: openbaoConfigured(), googleOAuth, credentials: credentials.rows, audit: events.rows }
   })
   app.post('/api/vault', async (request, reply) => {
     const encryption = requireKey()
@@ -85,8 +97,11 @@ export function vault(app: FastifyInstance) {
     if (isCloudKind(kind) && cloud?.resources.some(id => !validCloudResource(kind, id))) {
       throw new RuntimeError(400, 'Check the resource IDs for ' + services[kind].name)
     }
-    if (isGoogleKind(kind) && google?.resources.some(id => !validGoogleResource(kind, id))) {
-      throw new RuntimeError(400, 'Check the resource IDs or ranges for ' + services[kind].name)
+    if (isGoogleKind(kind) && google) {
+      if (google.resources.some(id => !validGoogleResource(kind, id))) {
+        throw new RuntimeError(400, 'Check the resource IDs or ranges for ' + services[kind].name)
+      }
+      return reply.code(201).send(await storeGoogleConnection(kind, name, google))
     }
     if (connection?.privateKey && kind === 'github_app') {
       try { validateGitHubKey(connection.privateKey) }
@@ -96,7 +111,6 @@ export function vault(app: FastifyInstance) {
     const github = kind === 'github_app' ? connection : undefined
     const slackBot = kind === 'slack_bot' ? slack : undefined
     const cloudToken = isCloudKind(kind) ? cloud : undefined
-    const googleOAuth = isGoogleKind(kind) ? google : undefined
     if ((github?.openbao || slackBot?.openbao || cloudToken?.openbao) && !openbaoConfigured()) {
       throw new RuntimeError(422, 'Set the OpenBao address and read token on the server')
     }
@@ -109,14 +123,13 @@ export function vault(app: FastifyInstance) {
       } catch { throw new RuntimeError(422, 'Could not verify the MCP tool. Check the endpoint and token.') }
       if (!approved) throw new RuntimeError(409, 'The MCP tool changed. Inspect the list again before saving.')
     }
-    const brokered = github ?? slackBot ?? cloudToken ?? googleOAuth ?? mcpTool
+    const brokered = github ?? slackBot ?? cloudToken ?? mcpTool
     await transaction(async client => {
       await client.query('INSERT INTO vault_credentials (id, name, kind, sealed, metadata) VALUES ($1,$2,$3,$4,$5)', [
         id, name, kind, seal(encryption, id, kind, brokered ? JSON.stringify(brokered) : value!),
         github ? { repositories: github.repositories, source: secretSource(github) }
           : slackBot ? { channels: slackBot.channels, source: secretSource(slackBot), notifications: slackBot.notifications, messages: slackBot.messages }
           : cloudToken ? { resources: cloudToken.resources, source: secretSource(cloudToken) }
-          : googleOAuth ? { resources: googleOAuth.resources, source: 'vault', allowModelProcessing: true }
           : approved ? { tool: approved.name, inputSchema: approved.inputSchema, source: 'vault' } : {},
       ])
       await audit(client, 'created', id)

@@ -87,6 +87,8 @@ Add a **DigitalOcean**, **Cloudflare**, or **New Relic** credential in **Vault**
 
 Use your own Google OAuth client to give selected agents read access to Gmail labels, Sheets ranges, Drive folder listings, Calendar events, Google Analytics, AdSense, and Search Console. Keep each credential scoped to the resources the agent needs. [Google setup and scopes](docs/DEPLOYMENT.md#google-connectors)
 
+Connect a Google account through browser consent after registering your server’s OAuth client. [Google setup](docs/DEPLOYMENT.md#google-connectors)
+
 ## Connect a custom MCP tool
 
 Allowlist a trusted HTTPS MCP server, inspect its tool contract in **Vault**, and grant a selected tool to the agents that need it. OpenBorg checks the approved contract again before each call. [Custom MCP setup](docs/DEPLOYMENT.md#custom-mcp)

@@ -104,6 +104,11 @@ export async function migrate() {
       CREATE TABLE IF NOT EXISTS owner_sessions (
         token_hash text PRIMARY KEY, expires_at timestamptz NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS google_oauth_attempts (
+        state_hash text PRIMARY KEY, guard_hash text NOT NULL, session_hash text NOT NULL,
+        verifier text NOT NULL, kind text NOT NULL, name text NOT NULL, resources text[] NOT NULL,
+        expires_at timestamptz NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS provider_model_catalogs (
         provider text PRIMARY KEY,
         models jsonb NOT NULL DEFAULT '[]',
