@@ -22,7 +22,7 @@ The **Desktop packages** workflow can build and verify signed installers from `m
 
 - macOS signing needs `MAC_CSC_LINK` (the base64 Developer ID Application certificate with its private key) and `MAC_CSC_KEY_PASSWORD`. For notarization, set either `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_SPECIFIC_PASSWORD`, or `APPLE_API_KEY_BASE64`, `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER` for an App Store Connect team API key. The account holder must keep the required Apple agreements current. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/) · [Electron signing](https://www.electron.build/v26/docs/mac/)
 - Windows uses Azure Artifact Signing. Set `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and `AZURE_CLIENT_SECRET` as secrets. Set `OPENBORG_WIN_PUBLISHER`, `OPENBORG_WIN_ENDPOINT`, `OPENBORG_WIN_SIGNING_ACCOUNT`, and `OPENBORG_WIN_CERTIFICATE_PROFILE` as repository variables. Give the service principal permission on the relevant signing profile. [Electron Azure signing options](https://www.electron.build/v26/docs/features/code-signing/code-signing-win/)
-- Linux uses the base64 OpenPGP private key in `OPENBORG_LINUX_SIGNING_KEY`, its passphrase in `OPENBORG_LINUX_SIGNING_PASSPHRASE`, and the expected fingerprint in the `OPENBORG_LINUX_FINGERPRINT` variable. The release carries the detached `.deb.asc` and public key. Verify the fingerprint against the maintainer’s trusted copy before verifying the signature.
+- Linux uses the base64 OpenPGP private key in `OPENBORG_LINUX_SIGNING_KEY`, its passphrase in `OPENBORG_LINUX_SIGNING_PASSPHRASE`, and the expected fingerprint in the `OPENBORG_LINUX_FINGERPRINT` variable. Package CI rehearses detached signing against a disposable key on the generated `.deb` and rejects a modified copy. The release carries the detached `.deb.asc` and public key. Verify the fingerprint against the maintainer’s trusted copy before verifying the signature.
 
 ## OpenRouter
 
@@ -173,6 +173,10 @@ node --env-file=.env tests/connected-release.mjs "$AUTOMATION_ID" \
 ```
 
 ## Back up and restore
+
+In the web workspace, stop an agent’s computer and choose **Export → Download .tar.gz**. This produces its settings, profiles, automation and run history in JSON, plus archives of its persistent home and workspace. An agent that has never started has no volume archives.
+
+Choose **Export settings → Download .tar.gz** for the global PostgreSQL dump. It includes settings, account state, schedules, and encrypted vault records. It does not contain agent home or workspace volumes or the deployment’s `.env`. Extract the outer archive into a fresh directory and use the global dump with the restore command below. Use the full CLI backup to restore the database and all volumes together on a fresh host. Per-agent JSON and volume imports through the web UI remain planned.
 
 Stop agent computers in the app and stop the API, dispatcher, and runtime services. Keep the database up.
 
