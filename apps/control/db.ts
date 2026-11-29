@@ -21,6 +21,14 @@ export async function migrate() {
         created_at timestamptz NOT NULL DEFAULT now()
       );
       CREATE UNIQUE INDEX IF NOT EXISTS browser_profiles_agent_name ON browser_profiles (agent_id, lower(name));
+      CREATE TABLE IF NOT EXISTS automations (
+        id uuid PRIMARY KEY, name text NOT NULL, agent_id uuid NOT NULL REFERENCES agents(id),
+        browser_profile text NOT NULL, prompt text NOT NULL, kind text NOT NULL CHECK (kind IN ('cron','once','webhook')),
+        cron text, timezone text NOT NULL, next_run_at timestamptz, paused boolean NOT NULL DEFAULT false,
+        condition text NOT NULL CHECK (condition IN ('always','previous_completed')), webhook_hash text,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS automations_due ON automations (next_run_at) WHERE NOT paused;
       CREATE TABLE IF NOT EXISTS runs (
         id uuid PRIMARY KEY, agent_id uuid NOT NULL REFERENCES agents(id), prompt text NOT NULL,
         output text NOT NULL DEFAULT '', activity text[] NOT NULL DEFAULT '{}',
@@ -31,6 +39,17 @@ export async function migrate() {
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS provider text CHECK (provider IN ('anthropic', 'openai'));
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS model text;
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS browser_profile text;
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS automation_id uuid REFERENCES automations(id);
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT now();
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS ready_attempts int NOT NULL DEFAULT 0;
+      CREATE TABLE IF NOT EXISTS automation_occurrences (
+        automation_id uuid NOT NULL REFERENCES automations(id), trigger_key text NOT NULL,
+        source text NOT NULL, scheduled_for timestamptz NOT NULL,
+        run_id uuid REFERENCES runs(id), reason text, created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (automation_id, trigger_key)
+      );
+      CREATE INDEX IF NOT EXISTS automation_occurrences_recent ON automation_occurrences (created_at DESC);
+      CREATE INDEX IF NOT EXISTS runs_automation_history ON runs (automation_id, created_at DESC) WHERE automation_id IS NOT NULL;
       CREATE TABLE IF NOT EXISTS model_calls (
         run_id uuid NOT NULL REFERENCES runs(id), round int NOT NULL,
         provider text NOT NULL CHECK (provider IN ('anthropic', 'openai')), model text NOT NULL,

@@ -750,3 +750,7 @@ dialog::backdrop {
 .vault-records .key-row {
   margin: .25rem 0;
 }
+
+.sidebar .automation-nav {
+  align-self: flex-start;
+}

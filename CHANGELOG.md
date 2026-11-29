@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.5.0
+
+- Added durable background automations with one-time, recurring, manual, and authenticated webhook triggers.
+- Added profile binding, execution history, pause and resume, cancellation, a prior-success condition, and retry for desktop setup failures.
+
 ## 0.4.0
 
 - Added the shared encrypted vault with per-agent grants, revocation, and an audit trail.

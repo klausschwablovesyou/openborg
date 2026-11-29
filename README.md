@@ -66,6 +66,12 @@ Create a GitHub App with the read permissions you need for repository metadata, 
 
 The vault works when the server has a 32-byte hex `OPENBORG_VAULT_KEY`. If you’re upgrading an existing installation, generate one with `openssl rand -hex 32`, save it in `.env`, and recreate the API and dispatcher. Back up that key separately from the database. [Vault security](docs/SECURITY.md)
 
+## Run work in the background
+
+Open **Automations**, choose an agent and browser profile, and enter a task. Use a one-time date, a recurring cron schedule, a webhook, or **Run now**. Scheduled work can start a stopped computer and runs without an open browser tab. Pause schedules, cancel runs, and see recent outcomes in execution history. OpenBorg retries transient desktop startup failures before it contacts the model.
+
+A webhook uses its own Bearer token and an `Idempotency-Key` for each delivery. A repeated key returns the original run. The configured task and profile stay the same across webhook deliveries.
+
 ## Deploy on your server
 
 Start with the same Compose stack. Set `OPENBORG_ORIGIN` to the HTTPS URL you’ll use to sign in, then choose an ingress option.
@@ -80,9 +86,9 @@ OpenBorg currently targets a trusted, single owner. The agent has broad access t
 
 ## Roadmap
 
-**Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude and OpenAI, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub.
+**Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude and OpenAI, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub, and background automations.
 
-**Planned** — More providers, Doppler-backed credentials, automations, more first-party connectors, and custom MCP servers. The release roadmap includes desktop apps for macOS, Linux, and Windows, plus one-command Droplet and EC2 deploys. [Full roadmap](docs/ROADMAP.md)
+**Planned** — More providers, Doppler-backed credentials, external notifications, more first-party connectors, and custom MCP servers. The release roadmap includes desktop apps for macOS, Linux, and Windows, plus one-command Droplet and EC2 deploys. [Full roadmap](docs/ROADMAP.md)
 
 ## Tests
 

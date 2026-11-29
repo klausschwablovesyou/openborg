@@ -1,0 +1,137 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+
+type Agent = { id: string; name: string }
+type Automatic = {
+  id: string; name: string; agent_name: string; profile_name: string; kind: 'once' | 'cron' | 'webhook'
+  cron: string | null; timezone: string; next_run_at: string | null; paused: boolean
+}
+type Occurrence = {
+  name: string; agent_id: string; run_id: string | null; scheduled_for: string; source: string; reason: string | null
+  status: string | null; error: string | null; ready_attempts: number | null
+}
+type ScheduleData = { automations: Automatic[]; history: Occurrence[] }
+
+const date = (value: string) => new Date(value).toLocaleString()
+
+export function Automations({ agents, close, request }: {
+  agents: Agent[]; close: () => void; request: <T>(path: string, data?: unknown) => Promise<T>
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [data, setData] = useState<ScheduleData>()
+  const [creating, setCreating] = useState(false)
+  const [agent, setAgent] = useState(agents[0]?.id ?? '')
+  const [kind, setKind] = useState<Automatic['kind']>('once')
+  const [profiles, setProfiles] = useState<{ id: string; name: string }[]>([])
+  const [profile, setProfile] = useState('default')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [webhook, setWebhook] = useState<{ id: string; token: string }>()
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+
+  const refresh = async () => setData(await request<ScheduleData>('/automations'))
+  useEffect(() => {
+    dialog.current?.showModal()
+    refresh().catch(failure => setError(failure.message))
+    const timer = setInterval(() => refresh().catch(() => {}), 2400)
+    return () => clearInterval(timer)
+  }, [])
+  useEffect(() => {
+    if (!creating || !agent) return
+    let current = true
+    setProfiles([])
+    request<{ active: string; profiles: { id: string; name: string }[] }>('/agents/' + agent + '/profiles')
+      .then(result => {
+        if (current) {
+          setProfiles(result.profiles)
+          setProfile(result.active)
+        }
+      }).catch(failure => { if (current) setError(failure.message) })
+    return () => { current = false }
+  }, [agent, creating])
+
+  async function act(action: () => Promise<void>) {
+    setBusy(true)
+    setError('')
+    try { await action(); await refresh() }
+    catch (failure) { setError((failure as Error).message) }
+    finally { setBusy(false) }
+  }
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    const data = Object.fromEntries(fields)
+    void act(async () => {
+      const result = await request<{ id: string; webhookToken?: string }>('/automations', {
+        ...data, agent, profile, kind,
+        when: kind === 'once' ? new Date(String(data.when)).toISOString() : undefined,
+      })
+      if (result.webhookToken) setWebhook({ id: result.id, token: result.webhookToken })
+      setCreating(false)
+    })
+  }
+
+  return <dialog className="billing" ref={dialog} onCancel={close} aria-labelledby="automation-title">
+    <div className="create-form">
+      <div className="key-row"><h2 id="automation-title">Automations</h2><button onClick={close}>Close</button></div>
+      {error && <p role="alert" className="error">{error}</p>}
+      {webhook && <div className="vault-form">
+        <h3>Webhook credentials</h3>
+        <p>Save this token now. Send it as a Bearer token with a unique Idempotency-Key header on each event.</p>
+        <label>Endpoint<input readOnly value={location.origin + '/api/hooks/' + webhook.id} /></label>
+        <label>Token<input readOnly value={webhook.token} /></label>
+        <div className="actions"><button onClick={() => setWebhook(undefined)}>Done</button></div>
+      </div>}
+      {!creating && <div><button className="primary" disabled={!agents.length} onClick={() => setCreating(true)}>New automation</button></div>}
+      {!agents.length && <p>Create an agent to run an automation.</p>}
+      {creating && <form className="vault-form" onSubmit={submit}>
+        <label>Name<input name="name" placeholder="Morning report" maxLength={80} required /></label>
+        <label>Agent<select aria-label="Agent" value={agent} onChange={event => setAgent(event.target.value)}>
+          {agents.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+        </select></label>
+        <label>Browser profile<select aria-label="Browser profile" value={profile} onChange={event => setProfile(event.target.value)}>
+          {profiles.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+        </select></label>
+        <label>Task<textarea name="prompt" rows={3} maxLength={10000} required /></label>
+        <label>Trigger<select aria-label="Trigger" value={kind} onChange={event => setKind(event.target.value as Automatic['kind'])}>
+          <option value="once">One time</option><option value="cron">Recurring</option><option value="webhook">Webhook</option>
+        </select></label>
+        {kind === 'once' && <label>Local date and time<input type="datetime-local" name="when" required /></label>}
+        {kind === 'cron' && <>
+          <label>Cron schedule<input name="cron" placeholder="0 8 * * *" maxLength={100} required /></label>
+          <label>Time zone<input name="timezone" defaultValue={timeZone} maxLength={80} required /></label>
+        </>}
+        <label>Run condition<select name="condition" aria-label="Run condition">
+          <option value="always">Always</option><option value="previous_completed">Previous run completed</option>
+        </select></label>
+        <div className="actions"><button type="button" onClick={() => setCreating(false)}>Cancel</button>
+          <button className="primary" disabled={busy || !profiles.length}>Save automation</button></div>
+      </form>}
+      {data ? data.automations.length ? <ul className="vault-records">{data.automations.map(item => <li key={item.id}>
+        <div className="key-row">
+          <div><h3>{item.name}</h3><p>{item.agent_name} · {item.profile_name}</p></div>
+          <div className="actions">
+            <button disabled={busy} onClick={() => act(async () => {
+              await request('/automations/' + item.id + '/pause', { paused: !item.paused })
+            })}>{item.paused ? 'Resume' : 'Pause'}</button>
+            <button disabled={busy || item.paused} onClick={() => act(async () => { await request('/automations/' + item.id + '/run', {}) })}>Run now</button>
+          </div>
+        </div>
+        <p>{item.paused ? 'Paused' : item.kind === 'webhook' ? 'Webhook' : item.next_run_at ? 'Next run ' + date(item.next_run_at) : 'One-time schedule complete'}</p>
+        {item.cron && <p><code>{item.cron}</code> · {item.timezone}</p>}
+      </li>)}</ul> : <p>No automations yet.</p> : <p role="status">Loading automations…</p>}
+      {data?.history.length ? <details open>
+        <summary>Execution history</summary>
+        <ul className="vault-records">{data.history.map((item, i) => <li key={item.run_id ?? item.name + item.scheduled_for + i}>
+          <div className="key-row">
+            <div><strong>{item.name}</strong><p>{date(item.scheduled_for)} · {item.source}{item.ready_attempts && item.ready_attempts > 1 ? ' · Attempt ' + item.ready_attempts : ''}</p></div>
+            <span className="chip">{item.status ?? 'Skipped'}</span>
+          </div>
+          {(item.error || item.reason) && <p>{item.error || item.reason}</p>}
+          {(item.status === 'queued' || item.status === 'running') && <button disabled={busy} onClick={() => act(async () => {
+            await request('/agents/' + item.agent_id + '/runs/' + item.run_id + '/cancel', {})
+          })}>Cancel run</button>}
+        </li>)}</ul>
+      </details> : null}
+    </div>
+  </dialog>
+}

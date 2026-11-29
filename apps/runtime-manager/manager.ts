@@ -1,5 +1,6 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { Writable } from 'node:stream'
+import { setTimeout as delay } from 'node:timers/promises'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import Fastify from 'fastify'
@@ -195,7 +196,7 @@ async function start(id: string, resolution: string, profile: string) {
 
 app.addHook('onRequest', async (request, reply) => {
   if (request.url === '/health') return
-  const permission = request.url.includes('/tools/') ? 'run' : request.url.includes('/lease') ? undefined : 'owner'
+  const permission = (request.url.includes('/tools/') || request.url.endsWith('/prepare')) ? 'run' : request.url.includes('/lease') ? undefined : 'owner'
   const header = request.headers.authorization
   if (permission ? !authorized(permission, header) : !authorized('owner', header) && !authorized('run', header)) {
     return reply.code(401).send({ error: 'Unauthorized' })
@@ -227,6 +228,26 @@ app.post<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
     }
     if (action !== 'stop') await start(id, resolution, profile)
     return { status: await checkComputer(id), ownerControl: false }
+  } finally {
+    lifecycle.delete(id)
+  }
+})
+app.post<{ Params: { id: string } }>('/agents/:id/prepare', async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  const { resolution, profile } = startSchema.omit({ action: true }).parse(request.body)
+  if (lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'The computer is already in use' })
+  lifecycle.add(id)
+  try {
+    await start(id, resolution, profile)
+    if (computerProfile((await computer(id).inspect()).Config.Env) !== profile) {
+      return reply.code(409).send({ error: 'The computer is using another browser profile' })
+    }
+    const deadline = Date.now() + 22000
+    while (Date.now() < deadline) {
+      if (await checkComputer(id) === 'running') return { status: 'running' }
+      await delay(350)
+    }
+    return reply.code(503).send({ error: 'The desktop is still starting' })
   } finally {
     lifecycle.delete(id)
   }

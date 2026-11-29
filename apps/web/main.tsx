@@ -10,6 +10,7 @@ import '@xterm/xterm/css/xterm.css'
 import './style.css'
 import { Billing } from './billing.tsx'
 import { Vault } from './vault.tsx'
+import { Automations } from './automations.tsx'
 
 type Provider = 'anthropic' | 'openai'
 type Agent = { id: string; name: string; provider: Provider; model: string; resolution: string }
@@ -435,6 +436,7 @@ function App() {
   const [manageKeys, setManageKeys] = useState(false)
   const [billing, setBilling] = useState(false)
   const [vault, setVault] = useState(false)
+  const [automations, setAutomations] = useState(false)
   const [current, setCurrent] = useState('')
   const [create, setCreate] = useState(false)
   const [error, setError] = useState('')
@@ -487,6 +489,7 @@ function App() {
       <nav aria-label="Agents">{agents.map(agent => <button className={agent.id === current ? 'selected' : ''} aria-current={agent.id === current ? 'page' : undefined} key={agent.id} onClick={() => setCurrent(agent.id)}>
         <span className="avatar">{agent.name.slice(0, 2).toUpperCase()}</span>{agent.name}
       </button>)}</nav>
+      <button className="automation-nav" onClick={() => setAutomations(true)}>Automations</button>
       <div className="account"><button onClick={() => setVault(true)}>Vault</button><button onClick={() => setBilling(true)}>Profile</button>{browserSupportsWebAuthn() && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
       <button className="signout" onClick={async () => {
         try { await api('/logout', {}); setAgents(undefined); setError('') }
@@ -499,6 +502,7 @@ function App() {
       <p>Give an agent its own Linux desktop, a browser, and a workspace.</p>
       <button className="primary" onClick={() => setCreate(true)}>Create agent</button>
     </div>}
+    {automations && <Automations agents={agents} close={() => setAutomations(false)} request={api} />}
     {vault && <Vault close={() => setVault(false)} agents={agents} request={api} />}
     {billing && <Billing close={() => setBilling(false)} />}
     {manageKeys && <ManagePasskeys close={() => setManageKeys(false)} />}

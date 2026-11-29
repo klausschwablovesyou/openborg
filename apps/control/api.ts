@@ -9,6 +9,7 @@ import { db, migrate } from './db.ts'
 import { passkeys } from './passkeys.ts'
 import { billing } from './billing.ts'
 import { vault } from './vault.ts'
+import { automations } from './automations.ts'
 import type { Provider } from './usage.ts'
 import { runtime, RuntimeError, runtimeAuthorization, runtimeWs } from './runtime.ts'
 
@@ -84,6 +85,7 @@ app.addHook('onRequest', async (request, reply) => {
   const path = request.url.split('?')[0]
   if (!path.startsWith('/api/')) return
   reply.header('Cache-Control', 'no-store')
+  if (request.method === 'POST' && /^\/api\/hooks\/[0-9a-f-]+$/.test(path)) return
   if (request.method !== 'GET' && request.headers.origin !== publicOrigin) {
     return reply.code(403).send({ error: 'Request origin rejected' })
   }
@@ -112,6 +114,7 @@ async function issueSession(reply: FastifyReply) {
 passkeys(app, publicOrigin, hashSession, issueSession)
 billing(app)
 vault(app)
+automations(app)
 app.post('/api/logout', async (request, reply) => {
   const hash = hashSession(request.headers.cookie)
   await db.query('DELETE FROM owner_sessions WHERE token_hash = $1', [hash])

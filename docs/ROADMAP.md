@@ -20,7 +20,7 @@ The first vertical slice is available through Docker Compose. The checklist belo
 
 ## 3. Multiple agents, profiles, and vault
 
-1. Add concurrent agents, per-agent settings and permissions, persisted memory, independent profiles and filesystem access with upload/download. Named profiles, safe profile switching, and manual run bindings are implemented. Bind schedules to a profile when automations ship.
+1. Add concurrent agents, per-agent settings and permissions, persisted memory, independent profiles and filesystem access with upload/download. Named profiles, safe profile switching, and manual run bindings are implemented. Automations bind to a profile explicitly.
 2. OpenAI and Anthropic adapters are implemented. Add xAI, Gemini and OpenAI-compatible adapters. Exercise distinct providers concurrently against two worker computers.
 3. Profile → Billing records provider-reported tokens per call and shows per-agent and installation totals, filters, run detail, and estimated costs. Extend cancellation and retry accounting tests as durable retries are added.
 4. Encrypted storage, grants, revocation, and audit trails are implemented, with GitHub as the first brokered credential. Extend brokered use to provider keys, websites, SSH, environment variables and OAuth. Add Doppler references with connect, test, use, rotation, and revocation flows.
@@ -29,8 +29,8 @@ The first vertical slice is available through Docker Compose. The checklist belo
 
 ## 4. Automations
 
-1. Add manual, cron, one-time, and signed webhook triggers. Persist schedules and use a unique occurrence key, time zone, and explicit missed-run policy.
-2. Implement retries, dispatch leases, failure history, conditions, pause/resume, cancellation, and an outbox for notifications.
+1. Manual, cron, one-time, and authenticated webhook triggers are implemented. Schedules use durable occurrence keys, an IANA time zone and a missed-run policy.
+2. Desktop preparation retries, failure history, a run condition, pause/resume and cancellation are implemented. Add the external notification outbox.
 3. Verify recovery from API, dispatcher, and database interruptions. Surface unknown side effects to the operator and require an explicit retry for ambiguous actions.
 4. Ship the initial operations for the [first-class connectors](ARCHITECTURE.md#vault-connectors-and-mcp), starting with the monitoring, Workspace read, read paths. The GitHub App connector covers repository, issue, and pull request reads. Add Slack notifications and approved email, spreadsheet, calendar, and Slack writes. Ship custom remote MCP configuration and grants first, followed by sandboxed stdio support.
 

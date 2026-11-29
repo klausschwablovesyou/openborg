@@ -54,6 +54,11 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByText('No model calls in this period.').waitFor()
   await page.getByRole('button', { name: 'Close', exact: true }).click()
 
+  await page.getByRole('button', { name: 'Automations', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Automations', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'New automation' }).waitFor()
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+
   const agents = page.getByRole('navigation', { name: 'Agents' })
   async function boot(name) {
     await page.getByRole('button', { name: 'Create agent', exact: true }).first().click()

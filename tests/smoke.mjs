@@ -158,6 +158,43 @@ await call(credentialPath + '/grants', { agent: agent.id, allow: true }, { statu
 const history = (await call('/api/vault')).audit.filter(event => event.name === 'Smoke GitHub')
 assert.deepEqual(history.map(event => event.action), ['revoked', 'granted', 'created'])
 
+await call(base + '/computer', { action: 'stop' })
+const oneTimeName = 'Smoke scheduled run'
+const oneTime = await call('/api/automations', {
+  name: oneTimeName, agent: agent.id, profile: 'default', prompt: profilePrompt,
+  kind: 'once', when: new Date(Date.now() + 2200).toISOString(),
+}, { status: 201 })
+const scheduled = await until(async () => {
+  const list = await call('/api/automations')
+  return list.history.find(item => item.name === oneTimeName && item.status === 'completed')
+}, 'background scheduled run', 120000)
+assert.equal(scheduled.source, 'schedule')
+assert.equal((await call(base + '/computer')).status, 'running')
+assert.equal((await call('/api/automations')).automations.find(item => item.id === oneTime.id).next_run_at, null)
+
+const cron = await call('/api/automations', {
+  name: 'Recurring smoke', agent: agent.id, prompt: profilePrompt, kind: 'cron', cron: '0 8 * * *', timezone: 'Europe/Budapest',
+}, { status: 201 })
+const cronPath = '/api/automations/' + cron.id
+assert.equal((await call(cronPath + '/pause', { paused: true })).paused, true)
+await call(cronPath + '/run', {}, { status: 409 })
+assert.equal((await call(cronPath + '/pause', { paused: false })).paused, false)
+
+const hook = await call('/api/automations', {
+  name: 'Webhook smoke', agent: agent.id, prompt: profilePrompt, kind: 'webhook',
+}, { status: 201 })
+const hookPath = origin + '/api/hooks/' + hook.id
+const trigger = (authorization) => fetch(hookPath, { method: 'POST', headers: { authorization, 'idempotency-key': 'this-delivery' } })
+assert.equal((await trigger('Bearer unauthorized')).status, 401)
+const delivery = await trigger('Bearer ' + hook.webhookToken)
+assert.equal(delivery.status, 200)
+const accepted = await delivery.json()
+assert.ok(accepted.run)
+const duplicate = await (await trigger('Bearer ' + hook.webhookToken)).json()
+assert.equal(duplicate.duplicate, true)
+assert.equal(duplicate.run, accepted.run)
+await until(async () => (await call(base + '/runs')).find(item => item.id === accepted.run && item.status === 'completed'), 'webhook run completion')
+
 await call(secondPath + '/computer', { action: 'stop' })
 await call(base + '/computer', { action: 'stop' })
-console.log('Passed authenticated VNC, private takeover, terminal, tool execution, and isolated browser and workspace persistence checks')
+console.log('Passed authenticated VNC, private takeover, terminal, tool execution, isolated browser and workspace persistence, and automation checks')

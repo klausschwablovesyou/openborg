@@ -1,0 +1,172 @@
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import type { FastifyInstance } from 'fastify'
+import type { PoolClient } from 'pg'
+import { z } from 'zod'
+import { db } from './db.ts'
+import { RuntimeError } from './runtime.ts'
+import { nextCron } from './schedules.ts'
+
+type Automation = {
+  id: string; agent_id: string; name: string; prompt: string; kind: 'once' | 'cron' | 'webhook'
+  browser_profile: string; cron: string | null; timezone: string; next_run_at: Date | null
+  paused: boolean; condition: 'always' | 'previous_completed'; webhook_hash: string | null
+}
+const profileId = z.union([z.literal('default'), z.uuid()])
+const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+
+async function inTransaction<T>(work: (client: PoolClient) => Promise<T>) {
+  const client = await db.connect()
+  try {
+    await client.query('BEGIN')
+    const result = await work(client)
+    await client.query('COMMIT')
+    return result
+  } catch (failure) {
+    await client.query('ROLLBACK')
+    throw failure
+  } finally {
+    client.release()
+  }
+}
+
+async function enqueue(client: PoolClient, item: Automation, key: string, source: string, scheduledFor: Date) {
+  const prior = await client.query<{ run_id: string | null }>(
+    'SELECT run_id FROM automation_occurrences WHERE automation_id = $1 AND trigger_key = $2', [item.id, key],
+  )
+  if (prior.rows[0]) return { duplicate: true, run: prior.rows[0].run_id }
+  const { rows: [agent] } = await client.query<{ provider: string; model: string }>(
+    'SELECT provider, model FROM agents WHERE id = $1 FOR UPDATE', [item.agent_id],
+  )
+  const active = await client.query("SELECT id FROM runs WHERE agent_id = $1 AND status IN ('queued','running')", [item.agent_id])
+  let reason: string | undefined
+  if (active.rowCount) {
+    if (source !== 'schedule') throw new RuntimeError(409, 'The agent already has an active run')
+    reason = 'Agent busy'
+  }
+  if (!reason && source !== 'manual' && item.condition === 'previous_completed') {
+    const previous = await client.query<{ status: string }>(
+      "SELECT status FROM runs WHERE automation_id = $1 AND status NOT IN ('queued','running') ORDER BY created_at DESC LIMIT 1", [item.id],
+    )
+    if (previous.rows[0] && previous.rows[0].status !== 'completed') reason = 'Previous run did not complete'
+  }
+  const run = reason ? null : randomUUID()
+  if (run) await client.query(`
+    INSERT INTO runs (id, agent_id, prompt, status, provider, model, browser_profile, automation_id)
+    VALUES ($1,$2,$3,'queued',$4,$5,$6,$7)
+  `, [run, item.agent_id, item.prompt, agent.provider, agent.model, item.browser_profile, item.id])
+  await client.query(`
+    INSERT INTO automation_occurrences (automation_id, trigger_key, source, scheduled_for, run_id, reason)
+    VALUES ($1,$2,$3,$4,$5,$6)
+  `, [item.id, key, source, scheduledFor, run, reason ?? null])
+  return { duplicate: false, run, skipped: reason ?? null }
+}
+
+export async function scheduleDue() {
+  return inTransaction(async client => {
+    const result = await client.query<Automation>(`
+      SELECT * FROM automations WHERE NOT paused AND next_run_at <= now()
+      ORDER BY next_run_at FOR UPDATE SKIP LOCKED LIMIT 1
+    `)
+    const item = result.rows[0]
+    if (!item?.next_run_at) return false
+    const next = item.kind === 'cron' ? nextCron(item.cron!, item.timezone, new Date()) : null
+    await enqueue(client, item, item.next_run_at.toISOString(), 'schedule', item.next_run_at)
+    await client.query('UPDATE automations SET next_run_at = $2 WHERE id = $1', [item.id, next])
+    return true
+  })
+}
+
+export function automations(app: FastifyInstance) {
+  app.get('/api/automations', async () => {
+    const [items, history] = await Promise.all([
+      db.query(`
+        SELECT a.id,a.name,a.agent_id,a.kind,a.cron,a.timezone,a.next_run_at,a.paused,g.name AS agent_name,
+          COALESCE(p.name, 'Default') AS profile_name, a.condition
+        FROM automations a JOIN agents g ON g.id=a.agent_id
+        LEFT JOIN browser_profiles p ON p.id::text=a.browser_profile AND p.agent_id=a.agent_id
+        ORDER BY a.created_at DESC
+      `),
+      db.query(`
+        SELECT e.scheduled_for,e.source,e.reason,e.run_id,a.name,a.agent_id,
+          r.status,r.error,r.ready_attempts
+        FROM automation_occurrences e JOIN automations a ON a.id=e.automation_id LEFT JOIN runs r ON r.id=e.run_id
+        ORDER BY e.created_at DESC LIMIT 40
+      `),
+    ])
+    return { automations: items.rows, history: history.rows }
+  })
+
+  app.post('/api/automations', async (request, reply) => {
+    const body = z.object({
+      name: z.string().trim().min(1).max(80),
+      agent: z.uuid(), profile: profileId.default('default'),
+      prompt: z.string().trim().min(1).max(10000),
+      kind: z.enum(['cron', 'once', 'webhook']),
+      cron: z.string().trim().max(100).optional(),
+      when: z.iso.datetime().optional(),
+      timezone: z.string().trim().max(80).default('UTC'),
+      condition: z.enum(['always', 'previous_completed']).default('always'),
+    }).parse(request.body)
+    const agent = await db.query('SELECT id FROM agents WHERE id = $1', [body.agent])
+    if (!agent.rowCount) throw new RuntimeError(404, 'Agent not found')
+    if (body.profile !== 'default') {
+      const profile = await db.query('SELECT id FROM browser_profiles WHERE agent_id = $1 AND id = $2', [body.agent, body.profile])
+      if (!profile.rowCount) throw new RuntimeError(404, 'Browser profile not found')
+    }
+    let when: Date | null = null
+    if (body.kind === 'once') {
+      if (!body.when || Date.parse(body.when) <= Date.now()) throw new RuntimeError(400, 'Choose a future time')
+      when = new Date(body.when)
+    } else if (body.kind === 'cron') {
+      try { when = nextCron(body.cron ?? '', body.timezone, new Date()) }
+      catch { throw new RuntimeError(400, 'Enter a valid five-field cron expression and IANA time zone') }
+    }
+    const token = body.kind === 'webhook' ? randomBytes(32).toString('hex') : undefined
+    const id = randomUUID()
+    await db.query(`
+      INSERT INTO automations (id, name, agent_id, browser_profile, prompt, kind, cron, timezone, next_run_at, condition, webhook_hash)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+    `, [id, body.name, body.agent, body.profile, body.prompt, body.kind, body.kind === 'cron' ? body.cron : null,
+      body.timezone, when, body.condition, token ? hash(token) : null])
+    return reply.code(201).send({ id, webhookToken: token })
+  })
+
+  app.post<{ Params: { id: string } }>('/api/automations/:id/pause', async request => {
+    const id = z.uuid().parse(request.params.id)
+    const { paused } = z.object({ paused: z.boolean() }).parse(request.body)
+    return inTransaction(async client => {
+      const { rows: [item] } = await client.query<Automation>('SELECT * FROM automations WHERE id = $1 FOR UPDATE', [id])
+      if (!item) throw new RuntimeError(404, 'Automation not found')
+      const next = !paused && item.paused && item.kind === 'cron'
+        ? nextCron(item.cron!, item.timezone, new Date()) : item.next_run_at
+      await client.query('UPDATE automations SET paused = $2, next_run_at = $3 WHERE id = $1', [id, paused, next])
+      return { paused }
+    })
+  })
+
+  app.post<{ Params: { id: string } }>('/api/automations/:id/run', async request => {
+    const id = z.uuid().parse(request.params.id)
+    return inTransaction(async client => {
+      const { rows: [item] } = await client.query<Automation>('SELECT * FROM automations WHERE id = $1 FOR UPDATE', [id])
+      if (!item) throw new RuntimeError(404, 'Automation not found')
+      if (item.paused) throw new RuntimeError(409, 'Resume the automation before running it')
+      return enqueue(client, item, randomUUID(), 'manual', new Date())
+    })
+  })
+
+  app.post<{ Params: { id: string } }>('/api/hooks/:id', async request => {
+    const id = z.uuid().parse(request.params.id)
+    const bearer = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.authorization ?? '')?.[1]
+    const key = z.string().regex(/^[a-zA-Z0-9_.:-]{1,100}$/).safeParse(request.headers['idempotency-key'])
+    if (!bearer) throw new RuntimeError(401, 'Webhook authorization required')
+    return inTransaction(async client => {
+      const { rows: [item] } = await client.query<Automation>("SELECT * FROM automations WHERE id = $1 AND kind = 'webhook' FOR UPDATE", [id])
+      if (!item?.webhook_hash || !timingSafeEqual(Buffer.from(item.webhook_hash), Buffer.from(hash(bearer)))) {
+        throw new RuntimeError(401, 'Webhook authorization required')
+      }
+      if (!key.success) throw new RuntimeError(400, 'Send an Idempotency-Key header')
+      if (item.paused) throw new RuntimeError(409, 'Automation is paused')
+      return enqueue(client, item, key.data, 'webhook', new Date())
+    })
+  })
+}

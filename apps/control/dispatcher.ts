@@ -6,10 +6,14 @@ import { runOpenAI } from './openai.ts'
 import type { ToolResult } from './model-tools.ts'
 import { summarizeUsage, type Provider } from './usage.ts'
 import { githubConnections, useGitHub } from './vault.ts'
+import { scheduleDue } from './automations.ts'
 import { db, migrate } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 
-type Run = { id: string; agent_id: string; prompt: string; provider: Provider; browser_profile: string; model: string; instructions: string }
+type Run = {
+  id: string; agent_id: string; prompt: string; provider: Provider; browser_profile: string; model: string; instructions: string
+  automation_id: string | null; ready_attempts: number; current_profile: string; resolution: string
+}
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
 const concurrency = 2
@@ -26,6 +30,7 @@ async function execute(run: Run) {
   let key: string | undefined
   let status = 'completed'
   let error: string | undefined
+  let preparing = !!run.automation_id
   const timer = setInterval(async () => {
     try {
       const snapshot = output
@@ -41,8 +46,17 @@ async function execute(run: Run) {
   try {
     const providerKey = run.provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY'
     if (!process.env[providerKey]) throw new Error('Set ' + providerKey + ' in the server environment to run this model')
+    if (run.automation_id) {
+      if (run.current_profile !== run.browser_profile) {
+        preparing = false
+        throw new RuntimeError(409, 'Select the automation’s browser profile before running it')
+      }
+      await runtime(base + '/prepare', 'POST', { profile: run.browser_profile, resolution: run.resolution })
+      signal.throwIfAborted()
+    }
     const lease = await runtime<{ key: string }>(base + '/lease', 'POST', { mode: 'run', profile: run.browser_profile })
     key = lease.key
+    preparing = false
     const history = await db.query<{ prompt: string; output: string }>(`
       SELECT prompt, output FROM runs
       WHERE agent_id = $1 AND status = 'completed' AND COALESCE(browser_profile, 'default') = $2
@@ -91,6 +105,10 @@ async function execute(run: Run) {
       error = 'The dispatcher stopped during this task. Review the workspace before retrying.'
     } else if (abort.signal.aborted) {
       status = 'cancelled'
+    } else if (preparing && !signal.aborted && run.ready_attempts < 3 &&
+        failure instanceof RuntimeError && [409, 503].includes(failure.status)) {
+      status = 'queued'
+      error = 'Waiting to retry computer setup'
     } else {
       status = 'failed'
       error = signal.aborted ? 'The task timed out'
@@ -105,9 +123,11 @@ async function execute(run: Run) {
     await db.query(`
       UPDATE runs SET output = $2, status = CASE
         WHEN cancel_requested AND $3::text <> 'interrupted' THEN 'cancelled' ELSE $3 END,
-        error = CASE WHEN cancel_requested THEN NULL ELSE $4 END, finished_at = now()
+        error = CASE WHEN cancel_requested THEN NULL ELSE $4 END,
+        finished_at = CASE WHEN $3 = 'queued' AND NOT cancel_requested THEN NULL ELSE now() END,
+        available_at = CASE WHEN $3 = 'queued' THEN now() + ($5::int * interval '5 seconds') ELSE available_at END
       WHERE id = $1
-    `, [run.id, output, status, error ?? null])
+    `, [run.id, output, status, error ?? null, run.ready_attempts])
   }
 }
 
@@ -118,22 +138,33 @@ try {
   if (!hold.rows[0].held) throw new Error('Another dispatcher is active')
   lock.on('error', terminate)
   await db.query(`
+    UPDATE runs r SET status = 'queued', available_at = now(), error = 'Retrying computer setup after restart'
+    WHERE status = 'running' AND automation_id IS NOT NULL AND NOT cancel_requested AND ready_attempts < 3
+      AND NOT EXISTS (SELECT 1 FROM model_calls c WHERE c.run_id = r.id)
+  `)
+  await db.query(`
     UPDATE runs SET status = 'interrupted', finished_at = now(),
       error = 'Previous execution was interrupted. Review the workspace before retrying.'
     WHERE status = 'running'
   `)
+  let nextScheduleCheck = 0
   while (!shutdown.signal.aborted) {
     try {
+      if (Date.now() >= nextScheduleCheck) {
+        nextScheduleCheck = Date.now() + 1000
+        await scheduleDue().catch(() => console.error('Automation schedule unavailable'))
+      }
       while (active.size < concurrency && !shutdown.signal.aborted) {
         const next = await db.query<Run>(`
           WITH next AS (
-            SELECT id FROM runs WHERE status = 'queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
+            SELECT id FROM runs WHERE status = 'queued' AND available_at <= now() ORDER BY available_at, created_at FOR UPDATE SKIP LOCKED LIMIT 1
           ), claimed AS (
-            UPDATE runs SET status = 'running' FROM next WHERE runs.id = next.id RETURNING runs.*
+            UPDATE runs SET status = 'running', ready_attempts = ready_attempts + 1, error = NULL FROM next WHERE runs.id = next.id RETURNING runs.*
           )
           SELECT claimed.id, claimed.agent_id, claimed.prompt, COALESCE(claimed.provider, agents.provider) AS provider,
             COALESCE(claimed.model, agents.model) AS model,
-            COALESCE(claimed.browser_profile, agents.browser_profile) AS browser_profile, agents.instructions
+            COALESCE(claimed.browser_profile, agents.browser_profile) AS browser_profile, agents.instructions,
+            claimed.automation_id, claimed.ready_attempts, agents.browser_profile AS current_profile, agents.resolution
           FROM claimed JOIN agents ON agents.id = claimed.agent_id
         `)
         const run = next.rows[0]
