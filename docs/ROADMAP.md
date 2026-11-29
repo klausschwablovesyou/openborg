@@ -52,3 +52,18 @@ The first vertical slice is available through Docker Compose. The checklist belo
 - Provision a disposable Droplet and EC2 host. Verify HTTPS, a scheduled run across a host reboot, and promotion of a restored instance.
 - Run live Claude and OpenAI concurrently. Repeat Doppler and OpenBao tests with the pilot deployment, then complete the approved Sheets and Slack workflow on dedicated resources.
 - The packaged macOS preview passed watch, takeover, and desktop and terminal reconnect against a Linux worker. The iPhone simulator passed Safari sign-in, viewing, and takeover. Verify signed installers, native passkeys, and physical iOS and Android devices.
+
+## After 1.0 — Manage agents over MCP
+
+Add an optional OpenBorg MCP server so a local assistant or another authorized MCP client can delegate work to the owner's cloud agents. Keep it off by default and use the same run, lifecycle, and approval rules as the web workspace. This complements the existing MCP client, which lets OpenBorg agents call tools on external servers.
+
+| Capability | First tools |
+| --- | --- |
+| Find and monitor | List granted agents, check computer and queue status, and read conversation and run history with bounded pages. Return links that open the relevant agent or run in the web workspace. |
+| Chat and delegate | Send a message or follow-up in an existing conversation, optionally select a granted browser profile, and return a run ID immediately. Fetch status, new events, and the final result by run ID so long tasks can continue after the client disconnects. |
+| Control lifecycle | Start, stop, or restart a computer, cancel a run, and pause or resume new work for an agent. Pause holds queued work and schedules. Cancelling the active run is a separate action. |
+| Create agents | Create an agent from an owner-approved template with its own desktop, workspace, and browser profiles. Grant create separately and apply resource and rate limits. |
+
+Expose a Streamable HTTP endpoint over HTTPS, with Tailscale as an optional private route. Use revocable OAuth grants per client, agent, and action. Enforce the token's audience and grants on every call. Give read access, run submission, and lifecycle control separate grants. Reuse OpenBorg's owner approval for sensitive actions, keep manual takeover, shell access, and credential management in the web workspace, record the initiating client in the audit log, and use idempotency keys for retried submissions. [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) · [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
+**Acceptance:** Connect a local MCP client, create an isolated agent from an approved template, delegate a task, disconnect, and read the result on reconnect. Verify pause, resume, and cancellation, reject cross-agent access, and confirm that repeating a submission creates one run and revoking a grant blocks the next call.
