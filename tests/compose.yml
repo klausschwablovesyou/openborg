@@ -21,6 +21,7 @@ services:
       XAI_BASE_URL: http://claude-fixture:8080/v1
       GEMINI_API_KEY: test-only
       GEMINI_BASE_URL: http://claude-fixture:8080
+      OPENBORG_COMPATIBLE_BASE_URL: http://claude-fixture:8080/v1
     depends_on:
       claude-fixture:
         condition: service_started

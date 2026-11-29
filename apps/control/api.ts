@@ -40,7 +40,14 @@ async function session(header?: string) {
 }
 const modelSettings = {
   provider: z.enum(providerIds).default('anthropic'),
-  model: z.string().trim().max(100).regex(/^[a-zA-Z0-9_.:-]*$/).default(''),
+  model: z.string().trim().max(100).regex(/^[a-zA-Z0-9_.:/-]*$/).default(''),
+}
+
+function resolveModel(provider: Provider, model: string) {
+  if (model.includes('/') && provider !== 'compatible') throw new RuntimeError(400, 'Enter a model ID without a path')
+  const selected = model || defaultModel(provider)
+  if (!selected) throw new RuntimeError(400, 'Enter a model ID for your compatible endpoint')
+  return selected
 }
 
 async function getAgent(value: string, client?: PoolClient) {
@@ -136,7 +143,7 @@ app.post('/api/agents', async (request, reply) => {
   }).parse(request.body)
   const result = await db.query(
     'INSERT INTO agents (id, name, instructions, provider, model, resolution) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,name,provider,model,resolution',
-    [randomUUID(), name, instructions, provider, model || defaultModel(provider), resolution],
+    [randomUUID(), name, instructions, provider, resolveModel(provider, model), resolution],
   )
   return reply.code(201).send(result.rows[0])
 })
@@ -145,7 +152,7 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/model', async request => {
   const { provider, model } = z.object(modelSettings).parse(request.body)
   const result = await db.query(
     'UPDATE agents SET provider = $2, model = $3 WHERE id = $1 RETURNING id,name,provider,model,resolution',
-    [id, provider, model || defaultModel(provider)],
+    [id, provider, resolveModel(provider, model)],
   )
   return result.rows[0]
 })

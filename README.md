@@ -66,6 +66,8 @@ docker compose up -d --build
 
 Open **Profile** to see **Billing**. It shows recorded tokens and USD costs per agent and across the installation, using standard-rate estimates for Anthropic, OpenAI, and supported Gemini models and reported request costs for xAI where available. Filter by period, provider, or model, and expand **Recent runs** for details. Calls with missing usage or prices are flagged. [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) · [OpenAI pricing](https://developers.openai.com/api/docs/pricing) · [xAI usage costs](https://docs.x.ai/developers/cost-tracking) · [Gemini pricing](https://aistudio.google.com/docs/pricing)
 
+To connect an OpenAI-compatible Responses endpoint, set `OPENBORG_COMPATIBLE_BASE_URL` and select **OpenAI-compatible** with the endpoint’s model ID. For private local inference or OpenRouter, see the [endpoint setup guide](docs/DEPLOYMENT.md#openai-compatible-endpoints).
+
 ## Connect GitHub
 
 Create a GitHub App with the read permissions you need for repository metadata, issues, or pull requests. Install it on the repositories you want to share. In **Vault**, add a **GitHub App** credential with the app client ID, installation ID, private key, and allowed repositories. Grant access to one or more agents. OpenBorg requests a short-lived token scoped to the repository and read operation each time an agent uses the connection. [GitHub App permissions](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app)

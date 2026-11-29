@@ -14,7 +14,26 @@ export function runXAI(turn: ModelTurn) {
   return runResponses(turn, api, 'xAI')
 }
 
-async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | 'xAI') {
+export function compatibleEndpoint(input: string, apiKey?: string) {
+  const url = URL.parse(input)
+  if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new Error('Set OPENBORG_COMPATIBLE_BASE_URL to an HTTP or HTTPS base URL without credentials or a query')
+  }
+  if (apiKey && url.protocol !== 'https:') throw new Error('Set OPENBORG_COMPATIBLE_BASE_URL to HTTPS to use an API key')
+  return url.href
+}
+
+export function runCompatible(turn: ModelTurn) {
+  const apiKey = process.env.OPENBORG_COMPATIBLE_API_KEY || undefined
+  const baseURL = compatibleEndpoint(process.env.OPENBORG_COMPATIBLE_BASE_URL ?? '', apiKey)
+  const api = new OpenAI({
+    apiKey: apiKey ?? 'openborg-local', baseURL, timeout: 60_000, maxRetries: 0,
+    fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }),
+  })
+  return runResponses(turn, api, 'OpenAI-compatible')
+}
+
+async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | 'xAI' | 'OpenAI-compatible') {
   const input: ResponseInput = [...turn.history]
   const instructions = systemPrompt(turn)
   for (let round = 0; round < 12; round++) {
@@ -23,7 +42,7 @@ async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | '
     const stream = await api.responses.create({
       model: turn.model, instructions, stream: true, store: false,
       max_output_tokens: 4096, parallel_tool_calls: false,
-      include: ['reasoning.encrypted_content'],
+      include: provider === 'OpenAI-compatible' ? undefined : ['reasoning.encrypted_content'],
       input,
       tools: availableTools(turn).map(tool => ({
         type: 'function', name: tool.name, description: tool.description, parameters: tool.input_schema, strict: false,
@@ -70,7 +89,7 @@ async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | '
         : { text: 'Tool arguments must be a JSON object' }
       const image = result.image ? { type: 'input_image' as const, detail: 'auto' as const,
         image_url: 'data:image/jpeg;base64,' + result.image } : undefined
-      if (image && provider === 'xAI') images.push(image)
+      if (image && provider !== 'OpenAI') images.push(image)
       input.push({
         type: 'function_call_output', call_id: call.call_id,
         output: image && provider === 'OpenAI' ? [image] : result.text || (image ? 'Desktop screenshot attached below.' : 'No output'),

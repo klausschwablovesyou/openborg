@@ -1,11 +1,16 @@
-export function openaiFixture({ input, model, store, tools }, response) {
+export function openaiFixture({ include, input, model, store, tools }, response) {
   if (!Array.isArray(input) || store !== false || !tools?.some(tool => tool.type === 'function' && tool.name === 'shell')) {
     response.writeHead(422).end()
     return
   }
   const results = input.filter(item => item.type === 'function_call_output')
   const grok = model === 'grok-4.7'
-  const label = grok ? 'Grok' : 'OpenAI'
+  const compatible = model === 'fixture/model'
+  const label = grok ? 'Grok' : compatible ? 'Compatible' : 'OpenAI'
+  if (compatible && include !== undefined) {
+    response.writeHead(422).end()
+    return
+  }
   if (grok && results.length && input.filter(item => item.type === 'reasoning' && item.encrypted_content === 'test-only').length !== results.length) {
     response.writeHead(422).end()
     return
@@ -17,7 +22,7 @@ export function openaiFixture({ input, model, store, tools }, response) {
   if (results.length === 0) {
     item = call('screen', 'screenshot', {})
   } else if (results.length === 1) {
-    const image = grok ? input.at(-1)?.content?.[0] : results[0].output?.[0]
+    const image = grok || compatible ? input.at(-1)?.content?.[0] : results[0].output?.[0]
     if (results[0].call_id !== 'call_screen' || image?.type !== 'input_image' || !image.image_url?.startsWith('data:image/jpeg;base64,')) {
       response.writeHead(422).end()
       return

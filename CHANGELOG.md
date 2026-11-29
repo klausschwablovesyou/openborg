@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.11.0
+
+- Added operator-configured OpenAI-compatible Responses endpoints with per-agent model selection, including slash-separated model IDs and private local inference endpoints.
+
 ## 0.10.0
 
 - Added Google Gemini with streaming, multimodal desktop tool results, and estimated token costs for Gemini 3.8 Flash.

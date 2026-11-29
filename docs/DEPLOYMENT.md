@@ -10,6 +10,14 @@ Launch the app, enter your server's HTTPS address or the local Docker URL (`http
 
 To run the desktop client from source, use `npm --prefix apps/desktop ci` followed by `npm --prefix apps/desktop start`. Run `npm --prefix apps/desktop run package` to build an installer for the current platform.
 
+## OpenAI-compatible endpoints
+
+Configure one OpenAI-compatible Responses API endpoint per installation. Each compatible agent can select a different model served by that endpoint. Use a model that supports streaming and tool calls. Full desktop screenshots require image inputs.
+
+For OpenRouter, use `OPENBORG_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1` and set `OPENBORG_COMPATIBLE_API_KEY` in `.env`. For Ollama, use the private address reachable from the dispatcher with the `/v1` suffix. On Docker Desktop that can be `http://host.docker.internal:11434/v1` if Ollama is listening there. Leave the API key blank for an unauthenticated private endpoint. Configured API keys require HTTPS. [OpenRouter Responses](https://openrouter.ai/docs/api/api-reference/responses/create-responses) · [Ollama API compatibility](https://docs.ollama.com/api/openai-compatibility)
+
+Set `OPENBORG_COMPATIBLE_MODEL` to provide a default, or enter a model ID when creating or editing the agent. Apply settings with `docker compose up -d api dispatcher`. Billing shows reported tokens and marks cost as unknown for this provider.
+
 ## Provision a VM
 
 Sign in to your cloud CLI and choose the public DNS hostname you will use. The deploy command uses the current checkout's commit, or the exact 40-character Git commit in `OPENBORG_REF`. The commit must be published in the OpenBorg repository.

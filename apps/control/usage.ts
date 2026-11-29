@@ -27,6 +27,7 @@ const standardRates: Record<Provider, Record<string, readonly [number, number, n
   },
   xai: {},
   gemini: { 'gemini-3.8-flash': [0.75, 3.75, 0.075] },
+  compatible: {},
 }
 
 export function summarizeUsage(provider: Provider, usage: ProviderUsage, now = new Date()) {
