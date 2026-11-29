@@ -19,7 +19,7 @@ jobs:
           sudo apt-get install -y xfsprogs
           sudo bash tests/quota.sh
       - name: Install the browser for UI tests
-        run: npm exec -- playwright-core install --with-deps chromium
+        run: npm exec -- playwright-core install --with-deps chromium webkit
       - name: Build and test the Compose slice
         run: |
           {

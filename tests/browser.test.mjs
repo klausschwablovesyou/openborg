@@ -1,9 +1,33 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chromium } from 'playwright-core'
+import { chromium, devices, webkit } from 'playwright-core'
+import { ownerClient } from './owner-client.mjs'
 
 const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
 const ownerPassword = process.env.OPENBORG_PASSWORD
+
+async function drivePhone(phone, computer) {
+  await phone.getByRole('button', { name: 'Start computer' }).tap()
+  await computer.getByRole('button', { name: 'Take over', exact: true }).tap({ timeout: 60000 })
+  await phone.getByLabel('Controllable Linux desktop').locator('canvas').waitFor()
+  await phone.locator('.screen-message').waitFor({ state: 'hidden' })
+  await computer.getByRole('button', { name: 'Expand desktop' }).tap()
+  await computer.getByRole('button', { name: 'Exit expanded view' }).waitFor()
+  await computer.getByRole('button', { name: 'Address bar' }).tap()
+  await phone.getByRole('textbox', { name: 'Remote keyboard' }).fill('http://openborg.test/')
+  await computer.getByRole('button', { name: 'Send text' }).tap()
+  await computer.getByRole('button', { name: 'Enter', exact: true }).tap()
+  await computer.getByRole('button', { name: 'Terminal', exact: true }).tap()
+  const mobileTerminal = phone.getByLabel('Agent terminal')
+  await mobileTerminal.getByText(/borgdesk@/).first().waitFor()
+  await phone.keyboard.type("printf '{}' | socat - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down")
+  await phone.keyboard.press('Enter')
+  await mobileTerminal.getByText(/"title":"OpenBorg Fixture"/).waitFor()
+  await computer.getByRole('button', { name: 'Release control' }).tap()
+  await computer.getByRole('button', { name: 'Exit expanded view' }).tap()
+  await phone.getByRole('button', { name: 'Stop', exact: true }).tap()
+  await phone.getByText('Computer is offline').waitFor()
+}
 
 test('the owner can use passkeys, isolated computers, and desktop takeover from a phone', { timeout: 180000 }, async t => {
   assert.ok(ownerPassword, 'Set OPENBORG_PASSWORD to run the browser test')
@@ -286,24 +310,23 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   }))
   assert.ok(layout.desktop < layout.conversation, 'The computer should come first on phones')
   assert.equal(layout.scroll, 0, 'Loading conversation history should keep the phone workspace at the top')
-  await phone.getByRole('button', { name: 'Start computer' }).tap()
-  await computer.getByRole('button', { name: 'Take over', exact: true }).tap({ timeout: 60000 })
-  await phone.getByLabel('Controllable Linux desktop').locator('canvas').waitFor()
-  await computer.getByRole('button', { name: 'Expand desktop' }).tap()
-  await computer.getByRole('button', { name: 'Exit expanded view' }).waitFor()
-  await computer.getByRole('button', { name: 'Address bar' }).tap()
-  await phone.getByRole('textbox', { name: 'Remote keyboard' }).fill('http://openborg.test/')
-  await computer.getByRole('button', { name: 'Send text' }).tap()
-  await computer.getByRole('button', { name: 'Enter', exact: true }).tap()
-  await computer.getByRole('button', { name: 'Terminal', exact: true }).tap()
-  const mobileTerminal = phone.getByLabel('Agent terminal')
-  await mobileTerminal.getByText(/borgdesk@/).first().waitFor()
-  await phone.keyboard.type("printf '{}' | socat - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down")
-  await phone.keyboard.press('Enter')
-  await mobileTerminal.getByText(/"title":"OpenBorg Fixture"/).waitFor()
-  await computer.getByRole('button', { name: 'Release control' }).tap()
-  await computer.getByRole('button', { name: 'Exit expanded view' }).tap()
-  await phone.getByRole('button', { name: 'Stop', exact: true }).tap()
-  await phone.getByText('Computer is offline').waitFor()
+  await drivePhone(phone, computer)
   await mobile.close()
+})
+
+
+test('WebKit phone viewport can watch, take over, and use the live Linux computer', { timeout: 120000 }, async t => {
+  const { login, request } = ownerClient(origin)
+  await login()
+  const name = 'WebKit phone ' + Date.now()
+  await request('/api/agents', { name }, 201)
+  const browser = await webkit.launch()
+  t.after(() => browser.close())
+  const phone = await browser.newPage(devices['iPhone 13'])
+  await phone.goto(origin)
+  await phone.getByLabel('Owner password').fill(ownerPassword)
+  await phone.getByRole('button', { name: 'Sign in', exact: true }).tap()
+  await phone.getByRole('navigation', { name: 'Agents' }).getByRole('button', { name: new RegExp(name) }).tap()
+  const computer = phone.getByRole('region', { name: 'Agent computer' })
+  await drivePhone(phone, computer)
 })

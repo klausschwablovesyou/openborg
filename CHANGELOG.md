@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a mobile WebKit regression test for desktop takeover, remote typing, and the terminal.
 - Added a release rehearsal that upgrades a populated installation and restores its pre-upgrade backup on the original commit.
 
 ## 0.25.0

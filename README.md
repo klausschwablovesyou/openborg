@@ -110,7 +110,7 @@ OpenBorg currently targets a trusted, single owner. Linux deployments can cap ea
 
 ## Tests
 
-CI runs type checks, unit tests, the Compose task smoke test, and a Chromium test for passkeys, desktop takeover, phone keyboard input, and per-agent workspace isolation. The Compose smoke test uses local Anthropic, OpenAI, xAI, Gemini, and OpenRouter fixtures and a controlled website to verify tool execution, usage accounting, browser-session persistence, and profile isolation.
+CI runs type checks, unit tests, the Compose task smoke test, and Chromium checks for passkeys, desktop takeover, and per-agent workspace isolation. Chromium and WebKit exercise takeover and remote input in phone-sized viewports. The Compose smoke test uses local Anthropic, OpenAI, xAI, Gemini, and OpenRouter fixtures and a controlled website to verify tool execution, usage accounting, browser-session persistence, and profile isolation.
 
 With a disposable local instance running, use `npm ci`, `npm exec -- playwright-core install chromium`, and `node --env-file=.env --test tests/browser.test.mjs` to run the browser check. It creates two demo agents.
 
