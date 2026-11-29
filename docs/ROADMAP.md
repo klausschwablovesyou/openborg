@@ -22,7 +22,8 @@ The first vertical slice is available through Docker Compose. The checklist belo
 
 1. Add concurrent agents, per-agent settings and permissions, persisted memory, independent profiles and filesystem access with upload/download. Add named profiles, task and schedule profile bindings, and safe profile switching.
 2. Add OpenAI and then xAI, Gemini and OpenAI-compatible adapters. Exercise distinct providers concurrently against two worker computers.
-3. Implement encrypted storage, grants, revocation, and audit trails. Ship brokered provider API keys and scoped website use first. Extend the vault to SSH keys, environment variables, OAuth credentials and secure notes with the appropriate access rules. Share records through scoped grants. Add Doppler references with connect, test, use, rotation, and revocation flows.
+3. Add the usage meter under Profile → Billing. Record provider-reported tokens per call and show per-agent and installation totals with date and model filters, run detail, and estimated costs based on versioned provider rates. Test aggregation, cache categories, cancellation, and retry accounting.
+4. Implement encrypted storage, grants, revocation, and audit trails. Ship brokered provider API keys and scoped website use first. Extend the vault to SSH keys, environment variables, OAuth credentials and secure notes with the appropriate access rules. Share records through scoped grants. Add Doppler references with connect, test, use, rotation, and revocation flows.
 
 **Acceptance:** Two live agents using different model providers have distinct browser state and workspaces, even against the same origin. Switching named profiles within an agent preserves both sessions. Changing or revoking a grant affects the next request. An injected web instruction cannot grant access to credentials or another agent's browser.
 

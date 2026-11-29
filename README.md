@@ -68,7 +68,7 @@ OpenBorg currently targets a trusted, single owner. The agent has broad access t
 
 **Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, and Claude via the Anthropic API.
 
-**Planned** — OpenAI GPT and Codex models, followed by additional providers. Named browser profiles, a shared encrypted vault with Doppler support, automations, first-party connectors and custom MCP servers are also planned. The release roadmap includes desktop apps for macOS, Linux, and Windows, plus one-command Droplet and EC2 deploys. [Full roadmap](docs/ROADMAP.md)
+**Planned** — OpenAI GPT and Codex models, followed by additional providers. Named browser profiles, a shared encrypted vault with Doppler support, a per-agent and total token and cost meter, automations, first-party connectors and custom MCP servers are also planned. The release roadmap includes desktop apps for macOS, Linux, and Windows, plus one-command Droplet and EC2 deploys. [Full roadmap](docs/ROADMAP.md)
 
 ## Tests
 

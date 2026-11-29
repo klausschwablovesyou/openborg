@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Close Chromium gracefully on agent stop and restart so pending browser-session writes can flush.
 - Added real workspace, desktop takeover, and terminal screenshots to the README.
 - Added Chromium end-to-end coverage for passkey sign-in and replay rejection, live desktop takeover, terminal commands, and workspace isolation in CI. The Compose smoke test now verifies Chromium session persistence and isolation.
 

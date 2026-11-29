@@ -9,6 +9,7 @@ const browser = await chromium.launchPersistentContext(
   {
     executablePath: '/usr/bin/chromium',
     headless: false,
+    handleSIGTERM: false,
     chromiumSandbox: true,
     args: ['--start-maximized'],
     ignoreDefaultArgs: ['--disable-extensions', '--enable-unsafe-swiftshader', '--unsafely-disable-devtools-self-xss-warnings'],
@@ -63,6 +64,7 @@ server.listen(socketPath, async () => {
   await chmod(socketPath, 0o600)
   await writeFile(process.env.XDG_RUNTIME_DIR + '/ready', '')
 })
+// Close Chromium through Playwright so profile data is flushed before the container stops.
 process.once('SIGTERM', async () => {
   browser.removeAllListeners('close')
   await browser.close()

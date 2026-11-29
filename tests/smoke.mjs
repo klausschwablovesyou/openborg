@@ -83,6 +83,7 @@ assert.deepEqual(result.activity, ['web', 'shell', 'screenshot'])
 const profilePrompt = 'Report the browser profile ID.'
 const profile = (await runPrompt(base, profilePrompt)).output
 assert.match(profile, /^Browser profile [0-9a-f-]{36}$/)
+assert.equal((await runPrompt(base, profilePrompt)).output, profile, 'The fixture should recognize the same browser on a repeat visit')
 await call(base + '/computer', { action: 'restart' })
 await until(async () => (await call(base + '/computer')).status === 'running', 'computer restart')
 const nextOwner = await call(base + '/takeover', {})

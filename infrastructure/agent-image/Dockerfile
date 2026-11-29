@@ -15,4 +15,4 @@ RUN npm install --no-save --omit=dev playwright-core@1.65.1 \
     && ln -s /opt/openborg/node_modules/.bin/playwright-core /usr/local/bin/playwright
 COPY infrastructure/agent-image/desktop.sh infrastructure/agent-image/browser.mjs ./
 USER borgdesk
-ENTRYPOINT ["tini", "-g", "--", "/opt/openborg/desktop.sh"]
+ENTRYPOINT ["tini", "--", "/opt/openborg/desktop.sh"]

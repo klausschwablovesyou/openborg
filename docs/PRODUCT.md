@@ -10,6 +10,8 @@ Each agent has a name, instructions, a configured model, scoped tools and creden
 
 Each desktop has a persistent Chromium profile, independent cookies and sessions, configurable resolution, screenshots, and a keyboard and mouse takeover mode. Operator input and agent control are coordinated so credentials can be entered in private. Browser and filesystem state is isolated by default for every agent. An agent can also retain named profiles for separate accounts, such as Work and Personal. A task or schedule can select a profile explicitly. The MVP supports one active profile per agent, with different agents using their own browsers concurrently.
 
+Profile → Billing should show token usage and estimated model cost per agent and across the installation. The owner should be able to filter by date, provider, and model and inspect individual runs. Use provider-reported usage when available and show missing usage or pricing explicitly.
+
 Agents run independently of browser tabs. Automations cover manual runs, cron, one-time schedules, and webhooks, with conditions, retries, notifications, pause, resume, cancellation, and inspectable history. Each recurring occurrence has its own run record.
 
 The vault covers website logins, API keys, SSH keys, environment variables, OAuth credentials, and secure notes. The operator controls grants and revocation and can inspect credential use. Prefer applying credentials through a scoped broker where the integration permits it. Treat an authenticated browser session as sensitive data.

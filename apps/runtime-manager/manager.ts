@@ -215,7 +215,7 @@ app.post<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
   lifecycle.add(id)
   try {
     if (action !== 'start') {
-      await computer(id).stop({ t: 4 }).catch(error => {
+      await computer(id).stop({ t: 10 }).catch(error => {
         if (!missing(error) && (error as { statusCode?: number }).statusCode !== 304) throw error
       })
     }
