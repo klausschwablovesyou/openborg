@@ -5,7 +5,7 @@ export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 db.on('error', () => console.error('Database connection lost'))
 
 // Advance this version when the schema DDL changes.
-const schemaVersion = 2
+const schemaVersion = 3
 
 export async function migrate() {
   const client = await db.connect()
@@ -76,6 +76,10 @@ export async function migrate() {
       CREATE TABLE IF NOT EXISTS vault_grants (
         credential_id uuid REFERENCES vault_credentials(id), agent_id uuid REFERENCES agents(id),
         PRIMARY KEY (credential_id, agent_id)
+      );
+      CREATE TABLE IF NOT EXISTS slack_workspaces (
+        id uuid PRIMARY KEY, name text NOT NULL, team_id text NOT NULL UNIQUE,
+        credential_id uuid NOT NULL UNIQUE REFERENCES vault_credentials(id), signing_secret bytea NOT NULL
       );
       CREATE TABLE IF NOT EXISTS slack_bindings (
         agent_id uuid PRIMARY KEY REFERENCES agents(id), id uuid NOT NULL UNIQUE,
