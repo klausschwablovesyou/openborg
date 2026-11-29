@@ -129,7 +129,7 @@ function ModelFields({ agent }: { agent?: Agent }) {
       setRefresh(undefined)
     }}>{providerIds.map(id => <option key={id} value={id}>{providerNames[id]}</option>)}</select></label>
     <div className="model-picker">
-      <label>Model<select name="model" value={selected} required onChange={event => setModel(event.target.value)}>
+      <label>Model<select name="model" aria-label="Model" value={selected} required onChange={event => setModel(event.target.value)}>
         <option value="" disabled>{busy ? 'Loading models…' : 'Select a model'}</option>
         {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
       </select></label>
