@@ -14,6 +14,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check && npm test && npm run build
+      - name: Verify the broker against OpenBao over TLS
+        run: bash tests/openbao-live.sh
       - name: Test combined agent quotas on XFS
         run: |
           sudo apt-get install -y xfsprogs
