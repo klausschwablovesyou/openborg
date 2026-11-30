@@ -136,6 +136,8 @@ Scopes in this table use the `https://www.googleapis.com/auth/` prefix.
 | Google AdSense | `adsense.readonly` | Estimated earnings in USD for a `pub-` account over the last seven complete days. |
 | Google Search Console | `webmasters.readonly` | Clicks, impressions, click-through rate and position for a registered property over a recent seven-day window ending three days ago. |
 
+For Google Docs content, use the agent’s signed-in Chromium profile. The Drive connector lists metadata and the Docs editor runs in the browser.
+
 The use of information received from Google Workspace scopes will adhere to the Google Workspace User Data and Developer Policy, including the Limited Use requirements. Keep data in authorized task results and avoid using it for training or unrelated transfers. [Google Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)
 
 ## Connect an MCP client to OpenBorg
@@ -211,7 +213,7 @@ node --env-file=.env tests/live-release.mjs --vault-only
 
 When these variables are set, the full release check verifies the external vaults before starting the model runs.
 
-Use a dedicated Google test spreadsheet and Slack test channel to verify a scheduled report. Give the agent only the exact sheet range and channel grants, schedule a one-time read and update, and check each preview before choosing **Allow once**. Verify one result in Sheets, one message in Slack, and one completed occurrence in OpenBorg.
+Use a dedicated Google test spreadsheet and Slack test channel to verify a scheduled report. Give the agent only the exact sheet range and channel grants, schedule a one-time read and update, and check each preview before choosing **Allow once**. Verify one result in Sheets, one message in Slack, and one completed occurrence in OpenBorg. The [live release rehearsal](ROADMAP.md#10-sign-off) verified both downstream results after separate owner approvals.
 
 After the run finishes, use the automation ID from the create response or `GET /api/automations` and pass the exact approved values to the verifier. The command reads OpenBorg's history and receipts. Check the test sheet and channel directly to verify the downstream results.
 

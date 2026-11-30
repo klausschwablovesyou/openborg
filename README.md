@@ -78,6 +78,8 @@ Add a **DigitalOcean**, **Cloudflare**, or **New Relic** credential in **Vault**
 
 Connect a Google account through browser consent using your own Google OAuth client. Give selected agents read access to Gmail labels, Sheets ranges, Drive folder listings, Calendar events, Google Analytics, AdSense, and Search Console. Keep each credential scoped to the resources the agent needs. Google Sheets can also update a named range after you review the exact cells in the conversation. [Google setup and scopes](docs/DEPLOYMENT.md#google-connectors)
 
+Use the signed-in agent browser to open and edit Google Docs.
+
 ## Manage agent state
 
 Rename an agent from its workspace, or ask it to suggest its own name and approve the suggestion in the conversation. Renaming preserves its computer and history.
@@ -99,6 +101,8 @@ Open **Activity** next to an agent’s live desktop to see its routines, pause o
 Open **Automations**, choose an agent and browser profile, and enter a task. Use a one-time date, a recurring cron schedule, a webhook, or **Run now**. Scheduled work can start a stopped computer and runs without an open browser tab. Pause schedules, cancel runs, and see recent outcomes in execution history. OpenBorg retries transient desktop startup failures before it contacts the model. If a task is interrupted or a Slack send is unconfirmed, **Needs review** holds that automation until you check the result.
 
 Add a **Slack bot** credential in Vault, allow automation notifications, and grant it to the agent. A configured automation can post run status to an allowed channel. The same credential supports reads of allowed channels when the bot has history access. Enable **Allow agent messages with approval** to review a draft and its destination in the conversation before sending. [Slack setup](docs/DEPLOYMENT.md#slack)
+
+A scheduled agent can read a granted Google Sheets range, propose an update, and send the result to a Slack channel. Review the exact sheet edit and message separately. The live release check verified the saved values, one Slack message, and one completed run. [Reproduce the live check](docs/DEPLOYMENT.md#live-release-checks)
 
 A webhook uses its own Bearer token and an `Idempotency-Key` for each delivery. A repeated key returns the original run. The configured task and profile stay the same across webhook deliveries.
 
@@ -126,7 +130,7 @@ OpenBorg currently targets a trusted, single owner. Linux deployments can cap ea
 
 **Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude, OpenAI, Grok, Gemini, and OpenRouter, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub, background automations, Doppler and OpenBao references for supported connector credentials, and Slack status notifications.
 
-**Planned** — Broader connector operations and approvals, sandboxed stdio MCP, production-signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
+**Planned** — Broader connector operations and approvals, sandboxed stdio MCP, production-signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md) · [1.0 release checklist](docs/ROADMAP.md#remaining-for-10)
 
 ## Tests
 
