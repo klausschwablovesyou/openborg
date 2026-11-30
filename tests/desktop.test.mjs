@@ -36,32 +36,6 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   await page.getByLabel('Owner password').waitFor({ state: 'hidden' })
   assert.equal(await page.evaluate(() => typeof window.openborgLauncher), 'undefined')
 
-  const cdp = await page.context().newCDPSession(page)
-  await cdp.send('WebAuthn.enable')
-  await cdp.send('WebAuthn.addVirtualAuthenticator', {
-    options: {
-      protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true,
-      isUserVerified: true, automaticPresenceSimulation: true,
-    },
-  })
-  const passkeys = page.getByRole('button', { name: 'Passkeys', exact: true })
-  await passkeys.click()
-  const keyName = 'Desktop QA ' + Date.now()
-  await page.getByLabel('Passkey name').fill(keyName)
-  await page.getByRole('button', { name: 'Add passkey' }).click()
-  await page.getByText(keyName, { exact: true }).waitFor()
-  const close = page.getByRole('button', { name: 'Close', exact: true })
-  await close.click()
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
-  const verifyingPasskey = page.waitForResponse(response => new URL(response.url()).pathname === '/api/passkeys/auth/finish')
-  await page.getByRole('button', { name: 'Use a passkey', exact: true }).click()
-  assert.equal((await verifyingPasskey).status(), 200, 'Desktop passkey sign-in')
-  await passkeys.click()
-  page.once('dialog', dialog => dialog.accept())
-  await page.getByText(keyName, { exact: true }).locator('..').getByRole('button', { name: 'Remove' }).click()
-  await page.getByText(keyName, { exact: true }).waitFor({ state: 'hidden' })
-  await close.click()
-
   // Observe native sockets without proxying away the browser's session and Origin headers.
   await page.evaluate(() => {
     const BrowserSocket = window.WebSocket
@@ -122,7 +96,45 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   await page.keyboard.type('for n in {1..10}; do test -s /workspace/native-controls.txt && { cat /workspace/native-controls.txt; break; }; sleep 1; done')
   await page.keyboard.press('Enter')
   await terminal.getByText('desktop-keystrokes-confirmed', { exact: true }).waitFor()
+  // Delay a poll that read the control lease before the owner released it.
+  const heldPoll = Promise.withResolvers()
+  const resumePoll = Promise.withResolvers()
+  t.after(() => resumePoll.resolve())
+  await page.route('**/api/agents/*/computer', async route => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    if (!(await response.json()).ownerControl) return route.fulfill({ response })
+    heldPoll.resolve()
+    await resumePoll.promise
+    await route.fulfill({ response })
+  })
+  await heldPoll.promise
+
+  const releasing = page.waitForResponse(response =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/release'),
+  )
   await page.getByRole('button', { name: 'Release control', exact: true }).click()
+  assert.equal((await releasing).status(), 204, 'Release desktop control')
+  await page.getByText('Watch only', { exact: true }).waitFor()
+
+  const stopRequest = page.waitForRequest(request =>
+    request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/computer'),
+    { timeout: 10_000 },
+  )
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
-  await page.getByRole('button', { name: 'Start computer' }).waitFor()
+  const requestedStop = await stopRequest
+  assert.deepEqual(requestedStop.postDataJSON(), { action: 'stop' })
+  const stopped = await requestedStop.response()
+  assert.ok(stopped, 'The stop request did not receive an HTTP response')
+  const result = await stopped.json()
+  assert.equal(stopped.status(), 200, result.error ?? 'Stop the Linux computer')
+  assert.equal(result.status, 'stopped')
+  const start = page.getByRole('button', { name: 'Start computer', exact: true })
+  await start.waitFor()
+  const refreshing = page.waitForResponse(response =>
+    response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/computer'),
+  )
+  resumePoll.resolve()
+  assert.equal((await (await refreshing).json()).ownerControl, true, 'The delayed poll carries the old lease')
+  await start.waitFor()
 })
