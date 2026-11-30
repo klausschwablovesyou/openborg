@@ -382,6 +382,7 @@ function routineTimingText(schedule: RoutineTiming) {
 }
 
 function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent) => void }) {
+  const agentSettings = useRef<HTMLDialogElement>(null)
   const [teamInbox, setTeamInbox] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [editingModel, setEditingModel] = useState(false)
@@ -537,25 +538,52 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   const online = !halted && computer.status === 'running'
   return <div className="workspace">
     <header className="workspace-header">
-      <div><div className="breadcrumb">Agents / Workspace</div><h1>{agent.name}</h1><p>{agent.model}</p></div>
-      <div className="actions">
-        <button disabled={!online} onClick={() => setFiles(true)}>Files</button>
-        <button onClick={() => setTeamInbox(true)}>Team inbox</button>
-        <button onClick={() => setRenaming(true)}>Rename</button>
-        <button onClick={() => setEditingModel(true)}>Model</button>
-        <button onClick={() => setExporting(true)}>Export</button>
-        <button onClick={() => setEditingSlack(true)}>Slack</button>
-        <span className={'status ' + computer.status} role="status"><i />
-          {computer.haltState === 'stopping' ? 'Stopping agent…' : halted ? 'Agent halted' : computer.status}
-        </span>
-        {computer.haltState === 'halted'
-          ? <button className="primary" disabled={!!pending || !!running} onClick={() => emergency('resume')}>Resume agent</button>
-          : computer.haltState === 'stopping'
-            ? <button disabled={!!pending} onClick={() => emergency('halt')}>Retry stop</button>
-            : computer.status === 'stopped' ? <button className="primary" disabled={!!pending} onClick={() => lifecycle('start')}>Start computer</button>
-          : <><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('restart')}>Restart</button><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('stop')}>Stop</button></>}
+      <div className="workspace-identity">
+        <div className="breadcrumb">Agents / Workspace</div>
+        <div className="agent-title">
+          <h1>{agent.name}</h1>
+          <button className="rename-agent" aria-label="Rename agent" aria-haspopup="dialog" title="Rename agent" onClick={() => setRenaming(true)}>
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M13.5 6.5l4 4M4 20l5-.9L20 8l-4-4L4.9 15z" />
+            </svg>
+          </button>
+        </div>
+        <button className="model-trigger" aria-haspopup="dialog" aria-label={`Change model (${agent.model})`} onClick={() => setEditingModel(true)}>
+          <span>{agent.model}</span> <span aria-hidden="true">⌄</span>
+        </button>
+      </div>
+      <div className="workspace-toolbar">
+        <div className="actions workspace-tools" role="group" aria-label="Agent tools">
+          <button disabled={!online} onClick={() => setFiles(true)}>Files</button>
+          <button onClick={() => setTeamInbox(true)}>Team inbox</button>
+          <button aria-haspopup="dialog" onClick={() => agentSettings.current?.showModal()}>Agent settings</button>
+        </div>
+        <div className="actions workspace-computer" role="group" aria-label="Computer controls">
+          {computer.haltState === 'halted'
+            ? <button className="primary" disabled={!!pending || !!running} onClick={() => emergency('resume')}>Resume agent</button>
+            : computer.haltState === 'stopping'
+              ? <button disabled={!!pending} onClick={() => emergency('halt')}>Retry stop</button>
+              : computer.status === 'stopped' ? <button className="primary" disabled={!!pending} onClick={() => lifecycle('start')}>Start computer</button>
+            : <><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('restart')}>Restart</button><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('stop')}>Stop</button></>}
+          <span className={'status ' + computer.status} role="status"><i />
+            {computer.haltState === 'stopping' ? 'Stopping agent…' : halted ? 'Agent halted' : computer.status}
+          </span>
+        </div>
       </div>
     </header>
+    <dialog ref={agentSettings} aria-labelledby="agent-settings-title" className="workspace-settings">
+      <div className="key-row"><h2 id="agent-settings-title">Agent settings</h2>
+        <form method="dialog"><button>Close</button></form>
+      </div>
+      <section>
+        <button aria-labelledby="agent-slack" aria-describedby="agent-slack-help" onClick={() => { agentSettings.current?.close(); setEditingSlack(true) }}>
+          <strong id="agent-slack">Slack</strong><small id="agent-slack-help">Choose the channel this agent uses for conversations.</small>
+        </button>
+        <button aria-labelledby="agent-export" aria-describedby="agent-export-help" onClick={() => { agentSettings.current?.close(); setExporting(true) }}>
+          <strong id="agent-export">Export</strong><small id="agent-export-help">Download a copy of the agent’s workspace and state.</small>
+        </button>
+      </section>
+    </dialog>
     {teamInbox && <TeamInbox agent={agent.id} close={() => setTeamInbox(false)} request={api} />}
     {profiles && <BrowserProfiles agent={agent} canSwitch={computer.status === 'stopped' && !running} close={() => setProfiles(false)} />}
     {files && <Files agentId={agent.id} close={() => setFiles(false)} request={api} />}
@@ -703,6 +731,9 @@ function App() {
     void refresh()
     return () => { stopped = true; clearTimeout(timer) }
   }, [hasAgents])
+  const [menuOpen, setMenuOpen] = useState(false)
+  const settingsDialog = useRef<HTMLDialogElement>(null)
+  const accountMenu = useRef<HTMLDetailsElement>(null)
   const [mcpKeys, setMcpKeys] = useState(false)
   const [exportSettings, setExportSettings] = useState(false)
   const [slackWorkspaces, setSlackWorkspaces] = useState(false)
@@ -763,45 +794,81 @@ function App() {
     </div>
   </main>
   return <main className="app">
-    <aside className="sidebar">
-      <Brand />
-      <div className="side-label"><h2>Agents</h2><button onClick={() => setCreate(true)} aria-label="Create agent">+</button></div>
-      <span id="agent-working" className="visually-hidden">Working</span>
-      <nav aria-label="Agents">{[
-        ...(team?.sections ?? []), { id: null, name: '' },
-      ].map(section => {
-        const members = agents.filter(agent => (team?.agents.find(peer => peer.id === agent.id)?.section_id ?? null) === section.id)
-        if (!members.length && !section.id) return null
-        return <section className="agent-section" key={section.id ?? 'unsectioned'}>
-          {section.name && <h3>{section.name}</h3>}
-          {members.map(agent => {
-            const isWorking = working.has(agent.id)
-            return <button className={agent.id === current ? 'selected' : ''} aria-current={agent.id === current ? 'page' : undefined}
-              aria-describedby={isWorking ? 'agent-working' : undefined} key={agent.id} onClick={() => setCurrent(agent.id)}>
-              <span className={isWorking ? 'avatar avatar-working' : 'avatar'} aria-hidden="true">{agent.name.slice(0, 2).toUpperCase()}</span>
-              <span>{agent.name}{team?.coordinator === agent.id && <small className="agent-role">Coordinator</small>}</span>
-            </button>
-          })}
-        </section>
-      })}</nav>
-      <button className="automation-nav" onClick={() => setAutomations(true)}>Automations</button>
-      <div className="account">
-      <button onClick={() => setVault(true)}>Vault</button>
-      <button onClick={() => setBilling(true)}>Profile</button>
-      <button onClick={async () => {
-        try { await refreshTeam(); setTeamSettings(true) }
-        catch (failure) { setError((failure as Error).message) }
-      }}>Teamwork</button>
-      <button onClick={() => setSlackWorkspaces(true)}>Settings</button>
-      <button onClick={() => setExportSettings(true)}>Export settings</button>
-      <button onClick={() => setMcpKeys(true)}>MCP keys</button>
-      {passkeysAvailable && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
-      <button onClick={() => setDownloads(true)}>Desktop app</button>
-      <button className="signout" onClick={async () => {
-        try { await api('/logout', {}); setAgents(undefined); setTeam(undefined); setError('') }
-        catch (failure) { setError((failure as Error).message) }
-      }}>Sign out</button></div>
+    <aside className="sidebar" aria-label="OpenBorg navigation">
+      <div className="sidebar-brand">
+        <Brand />
+        <button className="sidebar-menu" aria-expanded={menuOpen} aria-controls="sidebar-content"
+          onClick={() => setMenuOpen(open => !open)}>{menuOpen ? 'Close menu' : 'Menu'}</button>
+      </div>
+      <div id="sidebar-content" className={'sidebar-content' + (menuOpen ? ' expanded' : '')}>
+        <nav className="sidebar-primary" aria-label="Workspace">
+          <button className={!automations && !vault ? 'selected' : ''} aria-current={!automations && !vault ? 'page' : undefined}
+            onClick={() => setMenuOpen(false)}><span aria-hidden="true">▤</span>Agents</button>
+          <button className={automations ? 'selected' : ''} onClick={() => setAutomations(true)}><span aria-hidden="true">◷</span>Automations</button>
+          <button className={vault ? 'selected' : ''} onClick={() => setVault(true)}><span aria-hidden="true">◇</span>Vault</button>
+        </nav>
+        <div className="side-label"><h2>Your agents</h2><button onClick={() => setCreate(true)} aria-label="Create agent">+</button></div>
+        <span id="agent-working" className="visually-hidden">Working</span>
+        <nav className="sidebar-agents" aria-label="Agents">{[
+          { id: null, name: '' }, ...(team?.sections ?? []),
+        ].map(section => {
+          const members = agents.filter(agent => (team?.agents.find(peer => peer.id === agent.id)?.section_id ?? null) === section.id)
+          if (!members.length && !section.id) return null
+          const rows = members.map(agent => {
+              const isWorking = working.has(agent.id)
+              return <button className={agent.id === current ? 'selected' : ''} aria-current={agent.id === current ? 'page' : undefined}
+                aria-describedby={isWorking ? 'agent-working' : undefined} key={agent.id} onClick={() => { setCurrent(agent.id); setMenuOpen(false) }}>
+                <span className={isWorking ? 'avatar avatar-working' : 'avatar'} aria-hidden="true">{agent.name.slice(0, 2).toUpperCase()}</span>
+                <span>{agent.name}{team?.coordinator === agent.id && <small className="agent-role">Coordinator</small>}</span>
+              </button>
+          })
+          return <section className="agent-section" key={section.id ?? 'unsectioned'}>
+            {section.name ? <details open><summary>{section.name}</summary>{rows}</details> : rows}
+          </section>
+        })}</nav>
+        <div className="sidebar-footer">
+          <button className="sidebar-link" onClick={() => settingsDialog.current?.showModal()}>
+            <span aria-hidden="true">⚙︎</span>Settings <span className="sidebar-chevron" aria-hidden="true">›</span>
+          </button>
+          <details ref={accountMenu} className="sidebar-account">
+            <summary className="sidebar-link"><span aria-hidden="true">◉</span>Account <span className="sidebar-chevron" aria-hidden="true">⌄</span></summary>
+            <div className="sidebar-account-actions">
+              <button onClick={() => { if (accountMenu.current) accountMenu.current.open = false; setBilling(true) }}>Billing</button>
+              <button onClick={async () => {
+                try { await api('/logout', {}); setAgents(undefined); setTeam(undefined); setMenuOpen(false); setError('') }
+                catch (failure) { setError((failure as Error).message) }
+              }}>Sign out</button>
+            </div>
+          </details>
+        </div>
+      </div>
     </aside>
+    <dialog ref={settingsDialog} aria-labelledby="workspace-settings-title" className="workspace-settings">
+      <div className="key-row"><h2 id="workspace-settings-title">Settings</h2>
+        <form method="dialog"><button>Close</button></form>
+      </div>
+      <section aria-label="Workspace settings">
+        <h3>Workspace</h3>
+        <button aria-labelledby="settings-teamwork" aria-describedby="help-teamwork" onClick={async () => {
+          try { await refreshTeam(); settingsDialog.current?.close(); setTeamSettings(true) }
+          catch (failure) { setError((failure as Error).message); settingsDialog.current?.close() }
+        }}><strong id="settings-teamwork">Teamwork</strong><small id="help-teamwork">Manage agent groups, coordinator, and delegation grants.</small></button>
+      </section>
+      <section aria-label="Connections">
+        <h3>Connections</h3>
+        <button aria-labelledby="settings-slack-workspaces" aria-describedby="help-slack-workspaces" onClick={() => { settingsDialog.current?.close(); setSlackWorkspaces(true) }}><strong id="settings-slack-workspaces">Slack workspaces</strong><small id="help-slack-workspaces">Connect a workspace before assigning a channel to an agent.</small></button>
+        <button aria-labelledby="settings-mcp-keys" aria-describedby="help-mcp-keys" onClick={() => { settingsDialog.current?.close(); setMcpKeys(true) }}><strong id="settings-mcp-keys">MCP keys</strong><small id="help-mcp-keys">Give external assistants access to selected agents.</small></button>
+      </section>
+      <section aria-label="Security and data">
+        <h3>Security and data</h3>
+        {passkeysAvailable && <button aria-labelledby="settings-passkeys" aria-describedby="help-passkeys" onClick={() => { settingsDialog.current?.close(); setManageKeys(true) }}><strong id="settings-passkeys">Passkeys</strong><small id="help-passkeys">Set up passwordless sign-in to this instance.</small></button>}
+        <button aria-labelledby="settings-export-settings" aria-describedby="help-export-settings" onClick={() => { settingsDialog.current?.close(); setExportSettings(true) }}><strong id="settings-export-settings">Export settings</strong><small id="help-export-settings">Download the installation database.</small></button>
+      </section>
+      <section aria-label="Apps">
+        <h3>Apps</h3>
+        <button aria-labelledby="settings-desktop-app" aria-describedby="help-desktop-app" onClick={() => { settingsDialog.current?.close(); setDownloads(true) }}><strong id="settings-desktop-app">Desktop app</strong><small id="help-desktop-app">Install the native client for macOS, Windows, or Linux.</small></button>
+      </section>
+    </dialog>
     {error && <p className="error" role="alert">{error}</p>}
     {agent ? <Workspace key={agent.id} agent={agent} onUpdate={updated => setAgents(items => items?.map(item => item.id === updated.id ? updated : item))} /> : <div className="welcome">
       <img src="/brand/port-mascot.png" alt="" /><h1>Create your first agent</h1>
@@ -817,7 +884,7 @@ function App() {
     {billing && <Billing close={() => setBilling(false)} />}
     {downloads && <DownloadDesktop close={() => setDownloads(false)} request={api} />}
     {manageKeys && <ManagePasskeys close={() => setManageKeys(false)} />}
-    {create && <CreateAgent close={() => setCreate(false)} create={agent => { setAgents(items => [...(items ?? []), agent]); setCurrent(agent.id); setCreate(false) }} />}
+    {create && <CreateAgent close={() => setCreate(false)} create={agent => { setAgents(items => [...(items ?? []), agent]); setCurrent(agent.id); setMenuOpen(false); setCreate(false) }} />}
   </main>
 }
 
