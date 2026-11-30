@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   browserSupportsWebAuthn, startAuthentication, startRegistration,
@@ -219,7 +219,7 @@ function RenameAgent({ agent, close, saved }: { agent: Agent; close: () => void;
 function SlackChannelSettings({ agent, close }: { agent: Agent; close: () => void }) {
   type Settings = {
     configured: boolean; connections: { id: string; name: string; channels: string[] }[]
-    binding: { credential_id: string; channel: string; allowed_users: string[] } | null
+    binding: { credential_id: string; channel: string; allowed_users: string[]; share_conversation: boolean } | null
   }
   const dialog = useRef<HTMLDialogElement>(null)
   const path = '/agents/' + agent.id + '/slack'
@@ -246,7 +246,7 @@ function SlackChannelSettings({ agent, close }: { agent: Agent; close: () => voi
     <form className="create-form" onSubmit={event => {
       event.preventDefault()
       const form = new FormData(event.currentTarget)
-      void save({ credential, channel: form.get('channel'), users: String(form.get('users') ?? '').split(/[\s,]+/).filter(Boolean) })
+      void save({ credential, channel: form.get('channel'), users: String(form.get('users') ?? '').split(/[\s,]+/).filter(Boolean), share_conversation: form.has('share_conversation') })
     }}>
       <h2 id="slack-channel-title">Slack channel</h2>
       {settings && !settings.configured && <p>Add a Slack workspace in Settings to connect this agent.</p>}
@@ -262,6 +262,8 @@ function SlackChannelSettings({ agent, close }: { agent: Agent; close: () => voi
         </select></label>
         <label>Allowed Slack member IDs<input name="users" defaultValue={settings.binding?.allowed_users.join(', ')}
           placeholder="U0123456789, U9876543210" maxLength={800} required /></label>
+        <label className="checkbox-label"><input name="share_conversation" type="checkbox" defaultChecked={settings.binding?.share_conversation} /> Share new conversations in this channel</label>
+        <p>Everyone in the channel can read new chat messages and replies from web, desktop, and MCP. Earlier conversations stay private.</p>
       </>}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="actions">
@@ -391,6 +393,9 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   const [computer, setComputer] = useState<Computer>({ status: 'stopped', ownerControl: false, haltState: 'enabled' })
   const computerRevision = useRef(0)
   const [runs, setRuns] = useState<Run[]>([])
+  const [olderRuns, setOlderRuns] = useState<Run[]>([])
+  const [olderAvailable, setOlderAvailable] = useState(true)
+  const olderAnchor = useRef<{ top: number; height: number }>(undefined)
   const [prompt, setPrompt] = useState('')
   const [tab, setTab] = useState<'desktop' | 'terminal' | 'activity'>('desktop')
   const [lease, setLease] = useState<Lease>()
@@ -403,7 +408,8 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     : undefined
   const base = '/agents/' + agent.id
   const historyPane = useRef<HTMLDivElement>(null)
-  const previousCount = useRef(0)
+  const latestRun = runs.at(-1)?.id
+  const previousLatestRun = useRef<string>(undefined)
   useEffect(() => {
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
@@ -440,9 +446,26 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   }, [base, lease])
   useEffect(() => {
     const pane = historyPane.current
-    if (pane && (runs.length > previousCount.current || waitingApproval)) pane.scrollTop = pane.scrollHeight
-    previousCount.current = runs.length
-  }, [runs.length, waitingApproval])
+    if (pane && (latestRun !== previousLatestRun.current || waitingApproval) && !olderRuns.length) pane.scrollTop = pane.scrollHeight
+    previousLatestRun.current = latestRun
+  }, [latestRun, olderRuns.length, waitingApproval])
+
+  useLayoutEffect(() => {
+    const pane = historyPane.current
+    const anchor = olderAnchor.current
+    if (pane && anchor) pane.scrollTop = anchor.top + pane.scrollHeight - anchor.height
+    olderAnchor.current = undefined
+  }, [olderRuns])
+
+  async function loadOlder() {
+    const pane = historyPane.current
+    const first = (olderRuns[0] ?? runs[0])?.id
+    if (!first || !pane) return
+    const page = await api<Run[]>(base + '/runs?before=' + first)
+    olderAnchor.current = { top: pane.scrollTop, height: pane.scrollHeight }
+    setOlderAvailable(page.length === 40)
+    setOlderRuns(previous => [...page, ...previous])
+  }
 
   async function action(label: string, task: () => Promise<void>) {
     setPending(label)
@@ -550,7 +573,9 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
         </div>
         <div className="history" aria-live="polite" ref={historyPane}>
           {!runs.length && <div className="conversation-empty"><span className="prompt-glyph">&gt;_</span><h3>Give {agent.name} a task</h3><p>Ask your agent to research a page, use its desktop, or save a file to the workspace.</p></div>}
-          {runs.map(run => <article className="run" key={run.id}>
+          {olderAvailable && runs.length === 40 && <button className="load-history" disabled={pending === 'older'}
+            onClick={() => void action('older', loadOlder)}>Load earlier messages</button>}
+          {[...olderRuns.filter(run => !runs.some(current => current.id === run.id)), ...runs].map(run => <article className="run" key={run.id}>
             <div className="message user"><span>{run.slack_user ? 'Slack · ' + run.slack_user : run.mcp_source ? 'MCP · ' + run.mcp_source : run.agent_source ?? 'You'}</span><p>{run.prompt}</p></div>
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
@@ -583,7 +608,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
                   <p>Browser profile · {run.routine_proposal.profile}</p>
                 </> : <p>{routineTimingText(run.routine_proposal)} · {run.profile}</p>}
               </ApprovalCard>}
-              {run.slack_reply && <small>Slack reply · {run.slack_reply === 'uncertain' ? 'unconfirmed' : run.slack_reply}</small>}
+              {run.slack_reply && <small>{run.slack_user ? 'Slack reply' : 'Slack delivery'} · {run.slack_reply === 'uncertain' ? 'unconfirmed' : run.slack_reply}</small>}
               {run.approval && <ApprovalCard label="Slack message" status={run.approval.status}
                 destination={run.approval.connection + ' · ' + run.approval.channel}
                 canDecide={waitingApproval === 'slack' && running?.id === run.id} disabled={!!pending}

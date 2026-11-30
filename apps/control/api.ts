@@ -357,12 +357,14 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/release', async (request, 
 })
 app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
   const { id } = await getAgent(request.params.id)
+  const { before } = z.object({ before: z.uuid().optional() }).parse(request.query)
   const result = await db.query(`
     SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.finished_at, r.cancel_requested,
       r.routine_proposal, k.name AS mcp_source, sender.name AS agent_source,
       COALESCE(p.name, 'Default') AS profile, v.reason AS review_reason, r.reviewed_at,
       CASE WHEN rn.run_id IS NOT NULL THEN jsonb_build_object('name',rn.name,'original',rn.original,'status',rn.status) END AS rename_proposal,
-      e.user_id AS slack_user, CASE WHEN e.run_id IS NOT NULL THEN n.state END AS slack_reply,
+      e.user_id AS slack_user, CASE WHEN e.run_id IS NOT NULL OR n.shared_conversation IS NOT NULL THEN CASE WHEN n.state='sent' AND n.starter_ts IS NOT NULL AND NOT n.conversation_finished
+        THEN 'working' ELSE n.state END END AS slack_reply,
       CASE WHEN a.run_id IS NOT NULL THEN jsonb_build_object('channel',a.channel,'message',a.message,
         'connection',c.name,'status',a.status) END AS approval,
       CASE WHEN w.run_id IS NOT NULL THEN jsonb_build_object('resource',w.resource,'rows',w.cells,
@@ -375,8 +377,10 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
     LEFT JOIN teamwork_activity t ON t.child_run=r.id LEFT JOIN agents sender ON sender.id=t.sender
     LEFT JOIN browser_profiles p ON p.id::text = r.browser_profile AND p.agent_id = r.agent_id
     LEFT JOIN slack_events e ON e.run_id=r.id LEFT JOIN notification_outbox n ON n.run_id=r.id
-    WHERE r.agent_id = $1 ORDER BY r.created_at DESC LIMIT 40
-  `, [id])
+    WHERE r.agent_id=$1 AND ($2::uuid IS NULL OR (r.created_at,r.id)<(
+      SELECT created_at,id FROM runs WHERE agent_id=$1 AND id=$2
+    )) ORDER BY r.created_at DESC,r.id DESC LIMIT 40
+  `, [id, before ?? null])
   return result.rows.reverse()
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/runs', async (request, reply) => {
@@ -388,7 +392,8 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/runs', async (request, rep
     if (computer.status !== 'running' || computer.ownerControl) throw new RuntimeError(409, 'Start the computer and release takeover before running a task')
     try {
       const result = await client.query(
-        "INSERT INTO runs (id, agent_id, prompt, status, provider, model, browser_profile) VALUES ($1,$2,$3,'queued',$4,$5,$6) RETURNING id,status",
+        `INSERT INTO runs (id, agent_id, prompt, status, provider, model, browser_profile, shared_conversation) VALUES ($1,$2,$3,'queued',$4,$5,$6,
+          (SELECT conversation_id FROM slack_bindings WHERE agent_id=$2)) RETURNING id,status`,
         [randomUUID(), id, prompt, provider, model, browser_profile],
       )
       return result.rows[0]
