@@ -85,7 +85,7 @@ Use the signed-in agent browser to open and edit Google Docs.
 
 Rename an agent from its workspace, or ask it to suggest its own name and approve the suggestion in the conversation. Renaming preserves its computer and history.
 
-Download an agent’s persistent state from its workspace or export the installation database from the web app. Both downloads are `.tar.gz` files with checksums. [Backup and restore](docs/DEPLOYMENT.md#back-up-and-restore)
+Download an agent’s persistent state from its workspace or export the installation database from the web app. Both downloads are `.tar.gz` files with checksums. The host CLI saves encrypted restic snapshots and syncs selected workspace files to a private GitHub or Gitea repository. [Backup and restore](docs/DEPLOYMENT.md#back-up-and-restore) · [Off-site backups](docs/DEPLOYMENT.md#encrypted-off-site-backups) · [Selected-file sync](docs/DEPLOYMENT.md#sync-selected-files)
 
 ## Connect a local assistant to OpenBorg
 

@@ -131,14 +131,11 @@ Build native clients for iOS and Android. Start with workspace sign-in, the shar
 
 Keep every web and app client usable with an owner-supplied OpenBorg URL. Support localhost for local Docker and HTTPS for remote self-hosted servers, including private Tailscale addresses. Desktop and native mobile clients should retain a small list of recently used servers and keep sign-in state separate by origin. Later, let the same clients connect to an owner’s managed instance on `openborg.cloud`. Self-hosted sign-in and remote control must work without a managed account.
 
-## Per-agent workspace sync and backups
+## Workspace sync and disaster recovery
 
-- **Sync selected files.** Let the owner connect an existing private GitHub or Gitea repository or create one from the agent’s workspace settings. Pick files or folders explicitly, preview the first sync, and broker the narrow repository grant. Check that the destination is still private before sending files. Keep browser profiles, credentials, and raw run history outside this sync.
-- **Back up the whole agent.** Evaluate restic for encrypted, versioned snapshots to an owner-controlled S3-compatible bucket or SFTP server. Capture the agent’s persistent home and workspace together with its configuration, timeline, and automation records. Keep the snapshot key separate, re-grant vault access after restore, and verify an isolated restore on a fresh host. [restic design](https://github.com/restic/restic/blob/master/doc/design.rst)
+The host CLI can preview and sync selected files to an existing private GitHub or Gitea repository. It can also back up a single agent or the installation to an encrypted restic repository. CI checks the archive checksums, restores an isolated agent, and rehearses full recovery, including the original vault credential and a saved browser profile.
 
-## Installation-wide disaster recovery
-
-Extend the existing database-and-volume backup with scheduled encrypted off-site copies, retention, and restore verification. Restore the global database and required agent volumes together on a fresh host. Keep the original vault key and deployment secrets separately in an owner-controlled recovery store and verify that saved passkeys still work at the original sign-in origin. Version deployment manifests and secret-free configuration templates in a private GitHub or Gitea repository.
+Next, add workspace controls for repository setup and review, directory selection, and operator-configured retention and scheduling. Evaluate secret-free versioning of deployment manifests and compare off-site recovery time across hosts.
 
 ## Transactional email
 
@@ -146,7 +143,7 @@ Add agent email sends through SepiaSend and Resend. Verify their shared send con
 
 ## Coordinating and organizing agents
 
-Owners can create and reorder sidebar sections, assign agents to sections, and designate one coordinator. Explicit sender-to-recipient grants gate informational messages and task delegation. Team inboxes show the sender, recipient, message, task status, and result. Delegation uses the existing run queue, with at most two handoffs and two sub-tasks per task. The coordinator uses the same grants and audit trail as other agents. The next slice extends continuity between the web workspace, Slack, and MCP.
+Owners can create and reorder sidebar sections, assign agents to sections, and designate one coordinator. Explicit sender-to-recipient grants gate informational messages and task delegation. Team inboxes show the sender, recipient, message, task status, and result. Delegation uses the existing run queue, with at most two handoffs and two sub-tasks per task. The coordinator uses the same grants and audit trail as other agents. The owner can share new conversation turns across the web workspace, Slack, and MCP.
 
 ## Later — Voice conversations
 

@@ -14,6 +14,9 @@ Usage
   bin/openborg deploy ec2 example.com [--dry-run]
   bin/openborg backup DIRECTORY
   bin/openborg restore DIRECTORY
+  bin/openborg backup-offsite [AGENT_ID]
+  bin/openborg restore-offsite SNAPSHOT_ID [AGENT_ID]
+  bin/openborg sync-files [--push] AGENT_ID HTTPS_REPOSITORY FILE [FILE ...]
   sudo bin/openborg set-quota AGENT_ID PROJECT_ID GIB
 TEXT
 }
@@ -172,14 +175,17 @@ checksum() {
 backup() {
   [[ $# == 1 ]] || fail 'Specify a new backup directory.'
   maintenance
-  local dest=$1 volume archive volumes
+  local dest=$1 volume archive volumes agents
   volumes=$(docker volume ls --format '{{.Name}}') || fail 'Could not list agent volumes for backup.'
+  agents=$(docker compose exec -T db psql -U openborg -d openborg -tAc 'SELECT id::text FROM agents') ||
+    fail 'Could not list installation agents for backup.'
   umask 077
   mkdir -m 700 -- "$dest"
   local files=(database.dump)
   docker compose exec -T db pg_dump -U openborg -Fc -d openborg > "$dest/database.dump"
   while IFS= read -r volume; do
     volume_name "$volume" || continue
+    grep -Fxq -- "${volume#openborg-*-}" <<< "$agents" || continue
     archive="$volume.tar.gz"
     docker run --rm --network none --read-only --entrypoint tar \
       --mount "type=volume,src=$volume,dst=/volume,readonly" "$maintenance_image" -czf - -C /volume . > "$dest/$archive"
@@ -236,6 +242,15 @@ case ${1:-} in
   deploy) shift; deploy "$@" ;;
   backup) shift; backup "$@" ;;
   restore) shift; restore "$@" ;;
+  backup-offsite|restore-offsite|sync-files)
+    # shellcheck source=infrastructure/deployment/offsite.sh
+    . "$repo/infrastructure/deployment/offsite.sh"
+    case $1 in
+      backup-offsite) shift; backup_offsite "$@" ;;
+      restore-offsite) shift; restore_offsite "$@" ;;
+      sync-files) shift; sync_files "$@" ;;
+    esac
+    ;;
   set-quota) shift; set_quota "$@" ;;
   -h|--help|help|'') usage ;;
   *) usage >&2; exit 1 ;;
