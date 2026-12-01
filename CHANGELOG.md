@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+
+- Render agent replies with Markdown headings, lists, links, code, and tables in the conversation. Separate updates from successive model turns.
+
 ## 1.1.0
 
 - Refreshed the README screenshots for the workspace, live desktop takeover, and remote terminal.

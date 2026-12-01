@@ -277,6 +277,18 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await proposal.getByRole('button', { name: 'Allow once' }).click()
   await page.getByRole('heading', { name: first, exact: true }).waitFor()
   await page.getByText('The owner can review it in the OpenBorg conversation.', { exact: false }).waitFor()
+  await page.getByRole('textbox', { name: 'Message ' + first }).fill('Show the formatted reply fixture.')
+  await page.getByRole('button', { name: 'Send task', exact: true }).click()
+  const formatted = page.locator('.run').filter({ hasText: 'Show the formatted reply fixture.' })
+  await formatted.getByText('completed', { exact: true }).waitFor()
+  await formatted.getByText('Looking up the sample listings.', { exact: true }).waitFor()
+  await formatted.getByRole('heading', { name: 'Sample listings', exact: true }).waitFor()
+  const table = formatted.getByRole('table')
+  await table.getByRole('columnheader', { name: 'Price', exact: true }).waitFor()
+  assert.equal(await table.locator('strong').textContent(), '320,000 Ft')
+  assert.equal(await formatted.getByRole('link', { name: 'the source' }).getAttribute('href'), 'https://example.com/listings')
+  assert.equal(await formatted.getByRole('link', { name: 'Blocked link' }).count(), 0)
+  assert.equal(await formatted.locator('img').count(), 0)
   const ownerPost = (path, data) => page.request.post(origin + path, { data, headers: { origin } })
   const agentsList = await (await page.request.get(origin + '/api/agents')).json()
   const firstId = agentsList.find(agent => agent.name === first).id
@@ -459,6 +471,9 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const computer = phone.getByRole('region', { name: 'Agent computer' })
   const conversation = phone.getByRole('region', { name: 'Conversation' })
   await conversation.getByText('Google Sheets confirmed the update.', { exact: true }).waitFor()
+  const phoneTable = conversation.getByRole('region', { name: 'Response table' })
+  await phoneTable.getByRole('cell', { name: '320,000 Ft', exact: true }).waitFor()
+  assert.ok(await phoneTable.evaluate(node => node.clientWidth <= node.closest('.message').clientWidth))
   const layout = await phone.evaluate(() => ({
     desktop: document.querySelector('.desktop').getBoundingClientRect().top,
     conversation: document.querySelector('.conversation').getBoundingClientRect().top,

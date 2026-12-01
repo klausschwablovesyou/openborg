@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
+import Markdown, { type Components } from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import {
   browserSupportsWebAuthn, startAuthentication, startRegistration,
   type PublicKeyCredentialCreationOptionsJSON, type PublicKeyCredentialRequestOptionsJSON,
@@ -18,6 +20,15 @@ import { TeamInbox, TeamSettings, type Team } from './teamwork.tsx'
 import type { Lease } from './computer-stream.ts'
 import type { ModelCatalog } from '../control/model-catalog.ts'
 import { providerIds, providerNames, type Provider } from '../control/providers.ts'
+
+const replyMarkup: Components = {
+  a: ({ href, children }) => href
+    ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+    : <>{children}</>,
+  table: ({ children }) => <div className="reply-scroll" role="region" aria-label="Response table" tabIndex={0}>
+    <table>{children}</table>
+  </div>,
+}
 
 type Agent = { id: string; name: string; provider: Provider; model: string; resolution: string }
 type SlackApproval = { channel: string; connection: string; message: string; status: string }
@@ -613,7 +624,10 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             <div className="message user"><span>{run.slack_user ? 'Slack · ' + run.slack_user : run.mcp_source ? 'MCP · ' + run.mcp_source : run.agent_source ?? 'You'}</span><p>{run.prompt}</p></div>
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
-              <p>{run.output || (activeRun(run) ? 'Working…' : '')}</p>{run.error && <p className="error">{run.error}</p>}
+              {run.output ? <div className="reply"><Markdown skipHtml disallowedElements={['img']} remarkPlugins={[remarkGfm]}
+                urlTransform={url => /^https?:\/\//i.test(url) ? url : undefined} components={replyMarkup}>{run.output}</Markdown></div>
+                : activeRun(run) && <p>Working…</p>}
+              {run.error && <p className="error">{run.error}</p>}
               {run.slack_user && online && <button onClick={() => setSharingFile(run.id)}>Share file in Slack</button>}
               {run.rename_proposal && <ApprovalCard label="Proposed agent name" destination={run.rename_proposal.name}
                 status={run.rename_proposal.status === 'pending' ? 'expired' : run.rename_proposal.status}

@@ -58,6 +58,8 @@ Custom MCP requires an owner-configured endpoint allowlist and HTTPS. The broker
 - Revocation blocks future GitHub tool calls. A request already authorized may finish. Invalidate broker sessions where supported. Rotate previously exposed keys and revoke provider tokens as applicable. Browser cookies already issued by a website may require explicit logout or profile reset.
 - Redact at the source before persistence. The dispatcher removes the current provider’s literal API key from run output even when split across stream chunks. The filter also covers run errors and provider-reported model names. Omit credentials, raw environment, authorization headers, live desktop frames and raw provider exchanges from default logs. Audit who or what requested access, the grant, timestamps, and decisions. New denial records include the recognized operation when available and omit unapproved resource identifiers. Protect backups, profile volumes, artifacts, and user transcripts as sensitive data.
 
+- The conversation displays model output as Markdown. The renderer ignores raw HTML, loads no remote images, and allows only HTTP and HTTPS links.
+
 ## Operations
 
 Vault audit records are retained by default. Operators can set a retention period for the live audit history and apply separate retention to exported archives and backups. [Vault audit retention](DEPLOYMENT.md#vault-audit-retention)

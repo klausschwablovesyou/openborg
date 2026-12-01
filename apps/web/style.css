@@ -425,6 +425,7 @@ h3 {
   margin-bottom: 1rem;
 }
 .message {
+  min-width: 0;
   padding: 0.72rem 0.78rem;
   border: 1px solid #30434a;
   border-radius: 8px;
@@ -454,6 +455,41 @@ h3 {
   color: #eff5f4;
   margin-top: 0.3rem;
 }
+.reply {
+  color: #eff5f4;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  margin-top: 0.45rem;
+}
+.reply > * { margin: 0; }
+.reply > * + * { margin-top: 0.65rem; }
+.reply p { white-space: pre-line; }
+.reply :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1rem;
+  line-height: 1.35;
+  letter-spacing: normal;
+}
+.reply a { color: var(--accent); }
+.reply :is(ul, ol) { padding-inline-start: 1.35rem; }
+.reply blockquote { border-inline-start: 3px solid var(--line); padding-inline-start: 0.7rem; }
+.reply hr { border: 0; border-top: 1px solid var(--line); }
+.reply-scroll, .reply pre { overflow-x: auto; }
+.reply-scroll:focus-visible { outline: 2px solid var(--accent); }
+.reply :is(pre, :not(pre) > code) {
+  background: var(--dark);
+  border-radius: 0.3rem;
+}
+.reply pre { padding: 0.65rem; }
+.reply :not(pre) > code { padding: 0.1em 0.25em; }
+.reply table { width: 100%; border-collapse: collapse; }
+.reply th, .reply td {
+  border: 1px solid var(--line);
+  padding: 0.35rem 0.5rem;
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+.reply th { background: #223036; }
 .message details {
   font-size: 0.77rem;
   color: var(--muted);

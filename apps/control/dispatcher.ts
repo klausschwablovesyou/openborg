@@ -47,6 +47,7 @@ async function execute(run: Run) {
   const filter = providerOutputFilter(process.env[providerKey])
   let output = ''
   let saved = ''
+  let separateOutput = false
   let key: string | undefined
   let status = 'completed'
   let error: string | undefined
@@ -107,12 +108,19 @@ async function execute(run: Run) {
         { role: 'user' as const, content: record.prompt },
         { role: 'assistant' as const, content: record.output || '(No response)' },
       ]), { role: 'user', content: (run.sender_name ? 'Delegated by ' + JSON.stringify(run.sender_name) + ':\n' : '') + run.prompt + attachments + (reactions ? '\n\nRecent emoji reactions from the Slack thread: ' + reactions : '') }],
-      output: delta => { output += filter.write(delta) },
+      output: delta => {
+        const text = filter.write(delta)
+        if (!text) return
+        if (separateOutput) output += '\n\n'
+        output += text
+        separateOutput = false
+      },
       beginCall: async (round, request, maxOutput) => {
         signal.throwIfAborted()
         const reserve = estimateCallMicros(run.provider, run.model, request, maxOutput)
         if (!await reserveCall(run.id, run.agent_id, round, run.provider, run.model, reserve)) abort.abort()
         signal.throwIfAborted()
+        separateOutput = !!output
       },
       reportUsage: async (round, usage) => {
         const record = summarizeUsage(run.provider, usage)
