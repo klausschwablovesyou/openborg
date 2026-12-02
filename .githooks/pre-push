@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Runs the quick checks from CI's "Code quality" job before anything leaves this machine.
+# It checks the files in the working tree. Skip it once with: git push --no-verify
+set -euo pipefail
+
+pushed=false
+while read -r _ local_sha _ _; do
+  [[ $local_sha =~ ^0+$ ]] || pushed=true
+done
+# Deleting a branch or tag pushes no code.
+$pushed || exit 0
+
+root=$(git rev-parse --show-toplevel)
+# git runs hooks with its own environment set. Passed on, it would point the git commands
+# of the checks below at this repository, wherever they run.
+unset $(git rev-parse --local-env-vars)
+cd "$root"
+[[ -d node_modules ]] || { echo 'Run npm ci, then push again.' >&2; exit 1; }
+npm run lint
+npm run check
+npm test
