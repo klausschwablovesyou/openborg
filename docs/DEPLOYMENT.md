@@ -6,6 +6,8 @@ OpenBorg runs the same Compose stack on local Docker and Ubuntu 24.04 VMs. Base,
 
 Run `bin/openborg install` from a checkout with Docker and Compose. It creates a private `.env` on first run and waits for the stack to become healthy. Running it again uses your existing configuration. For a plain Docker installation, open `http://localhost:4080` and read the owner password from `.env`. If you write `.env` yourself, use an owner password of at least 16 characters and an HTTPS `OPENBORG_ORIGIN` unless it is `localhost` or `127.0.0.1`.
 
+`GET /health` answers `{"ready":true,"version":"X.Y.Z"}` once the API reaches its database. Uptime checks and hosts such as OpenBorg Cloud read the running release from `version`.
+
 ## Install from Docker Hub
 
 Each release publishes two images for `linux/amd64` and `linux/arm64`: `ktamas77/openborg` runs the API, dispatcher, runtime manager, and egress proxy, and `ktamas77/openborg-agent` is the Linux desktop each agent gets. The release also carries `compose.yaml`, the Compose file from this repository with that release’s images in place of local builds.
@@ -74,6 +76,15 @@ Configure one OpenAI-compatible Responses API endpoint per installation. Each co
 For Ollama, use the private address reachable from the dispatcher with the `/v1` suffix. On Docker Desktop that can be `http://host.docker.internal:11434/v1` if Ollama is listening there. Leave the API key blank for an unauthenticated private endpoint. Configured API keys require HTTPS. [Ollama API compatibility](https://docs.ollama.com/api/openai-compatibility)
 
 Set `OPENBORG_COMPATIBLE_MODEL` to provide a fallback when the endpoint’s model list is unavailable. Apply settings with `docker compose up -d api dispatcher`. Choose a model from the dropdown when creating or editing an agent. Compatible endpoints with `/models` can populate the dropdown, and a refresh icon requests a fresh list. Billing shows reported tokens and marks cost as unknown for this provider.
+
+## OpenBorg Cloud managed keys
+
+OpenBorg Cloud provisions machines that run this project and keeps provider keys outside them. It sets four variables in `.env`. Self-hosted installations leave them empty, and OpenBorg then uses its own provider keys exactly as described above.
+
+- `OPENBORG_CLOUD_RELAY` and `OPENBORG_RELAY_TOKEN` go to the dispatcher. Every model call for every provider goes to `OPENBORG_CLOUD_RELAY/<agent id>/<provider>` with `Authorization: Bearer <OPENBORG_RELAY_TOKEN>`, and the dispatcher no longer needs a local provider key. Anthropic calls use `/v1/messages`, Gemini calls use `/v1/models/<model>:streamGenerateContent?alt=sse`, and the other providers use `/v1/responses`.
+- `OPENBORG_CLOUD_SETTINGS` and `OPENBORG_SETTINGS_TOKEN` go to the API. Agent model settings then show a **Shared key** list and accept a typed model ID when the provider’s model list is unavailable. The API reads `GET OPENBORG_CLOUD_SETTINGS/<agent id>/keys` and assigns or clears a key with `PUT` or `DELETE OPENBORG_CLOUD_SETTINGS/<agent id>/keys/<key id>`, using `Authorization: Bearer <OPENBORG_SETTINGS_TOKEN>`.
+
+Set each URL and its token together. Both URLs must use HTTPS, except for loopback addresses during development. A service refuses to start when only one of a pair is set.
 
 ## Browser add-ons
 
