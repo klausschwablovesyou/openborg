@@ -1,7 +1,18 @@
 import { chromium } from 'playwright-core'
 import { createServer } from 'node:net'
-import { chmod, rm, writeFile } from 'node:fs/promises'
+import { chmod, readFile, rm, writeFile } from 'node:fs/promises'
+import { closedReason, failureReason, reasonLine } from './exit-reason.mjs'
 
+// When this program gives up, it says why on one line that starts with "openborg-reason: ". The runtime manager
+// copies that line into the system log, so the owner can see why a computer keeps starting again.
+const giveUp = reason => {
+  console.error(reasonLine(reason))
+  process.exit(1)
+}
+process.on('uncaughtException', failure => {
+  console.error(failure)
+  giveUp(failureReason(failure?.message ?? failure))
+})
 const profile = process.env.OPENBORG_PROFILE ?? 'default'
 if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(profile)) throw new Error('Invalid profile')
 const profileFolder = '/home/borgdesk/.config/openborg/profiles/' + profile
@@ -41,7 +52,8 @@ const watchPage = page => page.on('crash', () => { void page.close().catch(() =>
 browser.on('page', watchPage)
 for (const page of browser.pages()) watchPage(page)
 await (browser.pages()[0] ?? await browser.newPage()).evaluate(() => document.readyState)
-browser.on('close', () => process.exit(1))
+const closedByItself = async () => giveUp(closedReason(await readFile('/sys/fs/cgroup/memory.events', 'utf8').catch(() => '')))
+browser.on('close', closedByItself)
 const socketPath = process.env.XDG_RUNTIME_DIR + '/browser.sock'
 const server = createServer({ allowHalfOpen: true }, socket => {
   socket.setTimeout(24000, () => socket.destroy())
@@ -88,9 +100,11 @@ server.listen(socketPath, async () => {
   await chmod(socketPath, 0o600)
   await writeFile(process.env.XDG_RUNTIME_DIR + '/ready', '')
 })
-// Close Chromium through Playwright so profile data is flushed before the container stops.
+// Close Chromium through Playwright so profile data is flushed before the container stops. Only this program's own
+// listener comes off. Playwright waits on one of its own for the close to finish, and with every listener removed
+// the close never returned: Chromium was gone in a moment, and Docker killed the computer ten seconds later.
 process.once('SIGTERM', async () => {
-  browser.removeAllListeners('close')
+  browser.off('close', closedByItself)
   await browser.close()
   process.exit()
 })
