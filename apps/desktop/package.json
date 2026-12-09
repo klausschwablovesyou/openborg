@@ -1,6 +1,6 @@
 {
   "name": "openborg-desktop",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "description": "Watch and control your OpenBorg agents from a desktop app.",
   "author": "OpenBorg contributors <1231708+ktamas77@users.noreply.github.com>",
   "homepage": "https://github.com/ktamas77/openborg",
@@ -20,18 +20,27 @@
     "appId": "com.openborg.desktop",
     "productName": "OpenBorg",
     "artifactName": "OpenBorg-${version}-${os}-${arch}.${ext}",
+    "publish": {
+      "provider": "github",
+      "owner": "ktamas77",
+      "repo": "openborg"
+    },
     "files": [
       "main.cjs",
       "preload.cjs",
       "server.cjs",
       "local.cjs",
+      "update.cjs",
       "launcher.html",
       "launcher.js",
       "launcher.css",
       "port.png"
     ],
     "mac": {
-      "target": "dmg",
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "icon": "port.png",
       "category": "public.app-category.productivity",
       "entitlements": "entitlements.mac.plist",
@@ -46,5 +55,8 @@
       "target": "nsis",
       "icon": "port.png"
     }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }

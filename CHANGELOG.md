@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.18.0
+
+- Update the desktop app from inside the app. An installed app asks the OpenBorg releases for a newer version when it starts and every six hours. When one is out, it shows a system notification, and the launcher and the menu offer **Update to …** (the **OpenBorg** menu on macOS, **Help** on Windows and Linux). **Update** downloads it and **Restart Now** installs it. **Later** installs it the next time you quit. Nothing is downloaded or installed until you choose **Update**. **Check for Updates…** in the same places asks at once.
+- The launcher shows the installed version.
+- Each download is checked against the SHA-512 digest the release publishes, and macOS installs an update only when it carries the same Developer ID signature as the installed app. If a download is damaged or cut off, the app says so and keeps running on its version. Saved server addresses and sign-ins stay, and agents keep running on the server.
+- Releases now also carry a `.zip` of the macOS app for each CPU type and the `latest-mac.yml`, `latest.yml` and `latest-linux.yml` files that installed apps read.
+- Apps older than 1.18.0 cannot update themselves. Install 1.18.0 or newer once from the release page.
+- Known limits: the Windows installer is unsigned, so a Windows update is checked against the digest only. A Linux update is checked against the digest, not the OpenPGP signature, and the system asks for an administrator password to install it. CI rehearses a whole update on Apple Silicon and Intel Macs. Windows and Linux updates have not run against a published release yet.
+
 ## 1.17.0
 
 - Start a stopped local OpenBorg from the desktop app. When nothing answers at a local address such as `http://localhost:4080`, the app looks for the Docker Compose installation published on that port, starts its services, waits until it answers, and opens the workspace. You no longer run `docker compose start` first. Agent computers stay as you left them, and OpenBorg starts one when its agent has work.

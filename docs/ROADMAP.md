@@ -133,11 +133,16 @@ The desktop packages workflow can sign the Windows installer through Azure Artif
 
 Add native desktop passkey sign-in once the signed apps can use platform authenticators on owner-supplied server URLs. Verify macOS Touch ID with the required signing entitlement and provisioning profile, Windows Hello on Windows, and the available authenticators on Linux. Browser passkeys are available in 1.0.
 
-Have the installed macOS, Windows, and Linux clients check for newer compatible versions from official OpenBorg releases. Show the version and release notes when an update is available. Download and install it only when the user chooses **Update**, then ask before restarting the app.
+Since 1.18.0 the installed macOS, Windows, and Linux clients check the official OpenBorg releases, show the newer version with a link to its release notes, download and install it only when the user chooses **Update**, and ask before restarting. Each download is checked against the release’s SHA-512 digest, and each platform installs through its own mechanism. Saved server addresses and sessions stay, and remote agents keep running.
 
-Verify publisher signatures and package integrity before installation. Use the platform's update mechanism, including package-manager approval for Linux packages where required. Keep saved server addresses and sessions and let remote agents continue running during the update.
+Still open:
+
+- Verify the publisher’s signature on Windows once the installer is signed, and the OpenPGP signature on Linux. macOS already requires the installed app’s Developer ID.
+- Show the release notes in the app instead of linking to them.
 
 **Acceptance:** Start from a prior release on each supported platform. Verify that the app detects a newer compatible version, waits for user approval, and updates successfully. Exercise interrupted downloads and invalid packages and confirm that the current app remains usable.
+
+**Evidence so far:** CI rehearses all of this on Apple Silicon and Intel Macs with unsigned builds and a local release. No platform has updated from one published release to the next yet, because 1.18.0 is the first version that can. Record the first update from 1.18.0 on macOS, Windows, and Linux here.
 
 ## Native iOS and Android apps
 
