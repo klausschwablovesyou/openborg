@@ -1,7 +1,7 @@
 'use strict'
 
 const { execFile } = require('node:child_process')
-const { existsSync, readFileSync } = require('node:fs')
+const { existsSync, readFileSync, renameSync, statSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
 const { delimiter, isAbsolute, join } = require('node:path')
 
@@ -110,6 +110,56 @@ async function localPassword(port, run = docker, read = path => readFileSync(pat
   }
 }
 
+// The running installation published on this port: its Compose project, folder and files.
+async function localInstall(port, run = docker, exists = existsSync) {
+  try {
+    const ids = (await run(['ps', '-aq', '--filter', 'label=com.docker.compose.service=api'])).split(/\s+/).filter(Boolean)
+    const container = ids.length ? localContainer(JSON.parse(await run(['inspect', ...ids])), port) : undefined
+    const install = container?.State?.Running === true ? composeFiles(container, exists) : undefined
+    return install && { project: container.Config.Labels['com.docker.compose.project'], ...install }
+  } catch {
+    return undefined
+  }
+}
+
+// Recreates the API and dispatcher of an installation so that they read its changed .env file. Data stays.
+function applyEnv({ project, folder, files }, run = docker) {
+  return run(['compose', '-p', project, '--project-directory', folder, ...files.flatMap(file => ['-f', file]),
+    'up', '-d', '--no-build', 'api', 'dispatcher'], 300_000)
+}
+
+// The address of Docker's default bridge on this computer, which host-gateway names inside containers.
+async function dockerBridge(run = docker) {
+  try {
+    const address = (await run(['network', 'inspect', 'bridge', '--format', '{{range .IPAM.Config}}{{.Gateway}} {{end}}'])).trim().split(/\s+/)
+      .find(entry => /^(\d{1,3})(\.\d{1,3}){3}$/.test(entry) && entry !== '0.0.0.0')
+    return address
+  } catch {
+    return undefined
+  }
+}
+
+// Writes the .env file in one step, with the permissions it had.
+function writeEnv(file, text) {
+  const next = file + '.openborg-desktop'
+  writeFileSync(next, text, { mode: statSync(file).mode & 0o777 })
+  renameSync(next, file)
+}
+
+// Writes an installation's new .env and restarts its API and dispatcher with it. If Docker cannot, the old file comes
+// back and the installation keeps working as it was.
+async function changeEnv(install, before, after, { write = writeEnv, apply = applyEnv } = {}) {
+  const file = join(install.folder, '.env')
+  write(file, after)
+  try {
+    await apply(install)
+  } catch (error) {
+    write(file, before)
+    await apply(install).catch(() => {})
+    throw new Error('Docker could not restart OpenBorg, so its .env file is as it was. ' + error.message)
+  }
+}
+
 // Waits for the server that was just started to answer. Resolves to a sentence if it does not.
 async function answering(origin, seconds = 90, request = fetch) {
   for (let second = 0; second < seconds; second++) {
@@ -123,4 +173,4 @@ async function answering(origin, seconds = 90, request = fetch) {
   return 'Docker started OpenBorg, but it is not answering yet. Connect again in a moment.'
 }
 
-module.exports = { answering, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }
+module.exports = { answering, applyEnv, changeEnv, dockerBridge, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }

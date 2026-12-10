@@ -1,11 +1,13 @@
 'use strict'
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, session, shell } = require('electron')
-const { readFileSync } = require('node:fs')
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, safeStorage, session, shell } = require('electron')
+const { createServer } = require('node:http')
+const { readFileSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
-const { answering, localPassword, startLocal } = require('./local.cjs')
+const { connectedEnv, disconnectedEnv, envKeys, keyServer, openStore, providers } = require('./model-keys.cjs')
+const { answering, changeEnv, dockerBridge, localInstall, localPassword, startLocal } = require('./local.cjs')
 const { externalLink, loopback, parseServer, sameOrigin } = require('./server.cjs')
 const { updateLabel, watchUpdates } = require('./update.cjs')
 const { checkDownload, releaseFolder } = require('./update-signature.cjs')
@@ -19,6 +21,110 @@ let launcher
 let workspace
 let updates
 let notice // Held so that the notification is still there to click.
+let keysWindow
+let keyStore
+let keyProblem // Why OpenBorg cannot reach the keys, shown in the model keys window.
+// Where OpenBorg in Docker reaches this app for its model keys. The port stays the same so that its .env stays right.
+const keyPort = 4070
+const keysURL = pathToFileURL(join(__dirname, 'keys.html')).href
+
+function keys() {
+  // Linux without a keyring: the keys stay in a file only this user can read, which is no worse than the .env file.
+  if (process.platform === 'linux' && !safeStorage.isEncryptionAvailable()) safeStorage.setUsePlainTextEncryption(true)
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('This computer has no keychain the app can keep keys in.')
+  keyStore ??= openStore(join(app.getPath('userData'), 'model-keys'), {
+    read: file => readFileSync(file), write: (file, data) => writeFileSync(file, data, { mode: 0o600 }),
+    encrypt: text => safeStorage.encryptString(text), decrypt: data => safeStorage.decryptString(data),
+  })
+  return keyStore
+}
+
+// Listens where the containers reach this computer: its loopback, which Docker Desktop and OrbStack forward
+// host.docker.internal to, and on Linux the Docker bridge, which host-gateway names.
+const listening = new Set()
+function serveKeys(hosts) {
+  for (const host of hosts.filter(host => host && !listening.has(host))) {
+    listening.add(host)
+    const server = createServer(keyServer(keys()))
+    // Another program on the port would receive OpenBorg's model calls, though never a key. Say so, and connect nothing.
+    server.on('error', error => {
+      listening.delete(host)
+      keyProblem = 'Port ' + keyPort + ' on ' + host + ' is in use by another program, so OpenBorg cannot reach the keys. Quit that program and restart this app. (' + error.code + ')'
+      if (keyStore?.state().installation) dialog.showErrorBox('OpenBorg model keys', keyProblem)
+    })
+    server.listen(keyPort, host)
+  }
+}
+
+// On Linux, host-gateway names the Docker bridge, so the app listens there too. Docker knows its address even while the
+// bridge carries no container and the system lists it as down.
+async function serveBridge() {
+  if (process.platform === 'linux') serveKeys([await dockerBridge()])
+}
+
+function openKeys() {
+  if (keysWindow) return keysWindow.focus()
+  keysWindow = new BrowserWindow({
+    title: 'Model keys', width: 600, height: 760, minWidth: 380, minHeight: 420,
+    backgroundColor: '#12191c', autoHideMenuBar: true,
+    webPreferences: { ...securePreferences, preload: join(__dirname, 'keys-preload.cjs') }
+  })
+  restrictNavigation(keysWindow.webContents)
+  keysWindow.once('closed', () => { keysWindow = undefined })
+  void keysWindow.loadURL(keysURL)
+}
+
+const fromKeys = event => keysWindow && event.sender === keysWindow.webContents
+  && event.senderFrame === event.sender.mainFrame && event.senderFrame.url === keysURL
+
+const confirm = async options => (await dialog.showMessageBox(keysWindow, { type: 'question', noLink: true, defaultId: 0, cancelId: 1, ...options })).response === 0
+
+const keyActions = {
+  state: () => ({
+    keys: keys().list(), installation: keys().state().installation, problem: keyProblem,
+    // Linux without a keyring: the file is readable by this user only, as the .env file was, but not encrypted.
+    keychain: process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text',
+  }),
+  add: key => { keys().add(key) },
+  change: (id, changes) => { keys().change(id, { name: changes?.name, secret: changes?.secret }) },
+  async remove(id) {
+    const key = keys().list().find(item => item.id === id)
+    if (key && await confirm({ message: 'Delete the key ' + key.name + '?', detail: 'Agents that use it switch to the first other ' + providers[key.provider].name + ' key. This cannot be undone.', buttons: ['Delete', 'Cancel'] })) keys().remove(id)
+  },
+  async connect(port) {
+    await serveBridge()
+    if (keyProblem) throw new Error(keyProblem)
+    if (!/^[0-9]{1,5}$/.test(String(port))) throw new Error('Enter the port OpenBorg uses, such as 4080.')
+    const install = await localInstall(String(port))
+    if (!install) throw new Error('No running OpenBorg in Docker uses port ' + port + ' on this computer. Start it first.')
+    if (!await confirm({ message: 'Keep the model keys of the OpenBorg in ' + install.folder + '?',
+      detail: 'The app takes the provider keys from its .env file and removes them there. OpenBorg then sends model calls through this app, so keep it open while agents work. OpenBorg restarts its API and dispatcher.',
+      buttons: ['Move the keys', 'Cancel'] })) return
+    const text = readFileSync(join(install.folder, '.env'), 'utf8')
+    // The keys are saved here before they leave the file.
+    for (const { provider, secret } of envKeys(text)) {
+      if (!keys().state().keys.some(key => key.secret === secret)) keys().add({ name: providers[provider].name + ' from .env', provider, secret })
+    }
+    await changeEnv(install, text, connectedEnv(text, { address: 'http://host.docker.internal:' + keyPort, tokens: keys().state().tokens }))
+    keys().connect({ port: String(port), folder: install.folder })
+  },
+  async disconnect() {
+    const { installation } = keys().state()
+    if (!installation || !await confirm({ message: 'Give the keys back to the OpenBorg in ' + installation.folder + '?',
+      detail: 'The first key of each provider goes back into its .env file, and OpenBorg uses those keys for every agent. OpenBorg restarts its API and dispatcher.',
+      buttons: ['Give them back', 'Cancel'] })) return
+    const install = await localInstall(installation.port)
+    if (!install || install.folder !== installation.folder) throw new Error('Start the OpenBorg on port ' + installation.port + ' first.')
+    const text = readFileSync(join(install.folder, '.env'), 'utf8')
+    await changeEnv(install, text, disconnectedEnv(text, keys().state().keys))
+    keys().disconnect()
+  },
+}
+
+ipcMain.handle('openborg:keys', (event, action, ...input) => {
+  if (!fromKeys(event) || !Object.hasOwn(keyActions, action)) throw new Error('Change model keys in the model keys window.')
+  return keyActions[action](...input)
+})
 
 const fromLauncher = event => launcher && event.sender === launcher.webContents
   && event.senderFrame === event.sender.mainFrame && event.senderFrame.url === launcherURL
@@ -27,14 +133,15 @@ const fromLauncher = event => launcher && event.sender === launcher.webContents
 function showUpdate(state) {
   const update = { id: 'update', label: updateLabel(state), enabled: state.phase !== 'downloading', click: () => void updates.act() }
   const mac = process.platform === 'darwin'
+  const modelKeys = { id: 'model-keys', label: 'Model keys…', click: openKeys }
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(mac ? [{ label: 'OpenBorg', submenu: [
-      { role: 'about', label: 'About OpenBorg' }, update, { type: 'separator' }, { role: 'services' }, { type: 'separator' },
+      { role: 'about', label: 'About OpenBorg' }, update, { type: 'separator' }, modelKeys, { type: 'separator' }, { role: 'services' }, { type: 'separator' },
       { role: 'hide', label: 'Hide OpenBorg' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' },
       { role: 'quit', label: 'Quit OpenBorg' },
     ] }] : []),
     { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
-    ...(mac ? [] : [{ label: 'Help', submenu: [update] }]),
+    ...(mac ? [] : [{ label: 'Help', submenu: [modelKeys, update] }]),
   ]))
   if (launcher && !launcher.isDestroyed()) {
     launcher.webContents.send('openborg:update', { label: update.label, busy: !update.enabled, version: app.getVersion() })
@@ -191,6 +298,10 @@ app.whenReady().then(() => {
     }),
   })
   showUpdate(updates.state())
+  try {
+    serveKeys(['127.0.0.1'])
+    void serveBridge()
+  } catch (error) { keyProblem = error.message }
   openLauncher()
   void updates.check()
   setInterval(() => void updates.check(), 6 * 60 * 60 * 1000)

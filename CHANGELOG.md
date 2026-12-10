@@ -2,12 +2,24 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.26.0
+
+2026-12-10
+
+- The desktop app keeps model provider keys for an OpenBorg in Docker on the same computer. Choose **OpenBorg → Model keys…** (on Windows and Linux, **Help → Model keys…**) to add, rename, change and delete Anthropic, OpenAI, xAI, Gemini and OpenRouter keys, several per provider. The keys are encrypted with the computer's keychain, and the window shows only their last four characters.
+- **Use these keys** moves the provider keys out of a local installation's `.env` file into the app, points that OpenBorg at the app, and restarts its API and dispatcher. OpenBorg then holds no provider key: the dispatcher sends model calls through the app, which adds the key, as OpenBorg Cloud does for its machines. **Give the keys back to its .env file** reverses it.
+- Each agent's model settings list the app's keys for its provider, and the owner chooses one there. An agent without a choice uses the provider's first key.
+- A task says *Open the OpenBorg desktop app* when the app holding the keys is closed, and asks for a key when none fits.
+- OpenBorg's own key settings now accept `http://host.docker.internal`, where the desktop app listens, and Compose names that address on Linux too.
+
 ## 1.25.0
 
 2026-12-10
 
 - The sign-in page says where the owner password is: `OPENBORG_PASSWORD` in the `.env` file where OpenBorg is installed.
 - In the desktop app, an OpenBorg in Docker on the same computer offers **Use the password from …/.env**. The app reads the password from the installation's own `.env` file and signs in itself; the page never holds it. Remote servers, and pages other than the sign-in page, do not get this.
+- A test checks that the packaged desktop app holds every file it loads.
+
 ## 1.24.2
 
 2026-12-10
