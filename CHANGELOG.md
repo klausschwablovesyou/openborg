@@ -2,6 +2,12 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.31.2
+
+2026-12-11
+
+- Fix **Restart Now** in the desktop app doing nothing when macOS refused to install a downloaded update. The app now says it could not update and stays on its version. A copy built on this computer, without the Developer ID signature of the releases, is told to install the release once from the releases page, after which updates install from inside the app.
+
 ## 1.31.1
 
 2026-12-11 · [Release v1.31.1](https://github.com/ktamas77/openborg/releases/tag/v1.31.1)
