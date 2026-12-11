@@ -9,4 +9,6 @@ contextBridge.exposeInMainWorld('openborgKeys', {
   remove: id => ipcRenderer.invoke('openborg:keys', 'remove', id),
   connect: port => ipcRenderer.invoke('openborg:keys', 'connect', port),
   disconnect: () => ipcRenderer.invoke('openborg:keys', 'disconnect'),
+  login: on => ipcRenderer.invoke('openborg:keys', 'login', on === true),
+  touchId: on => ipcRenderer.invoke('openborg:keys', 'touchId', on === true),
 })

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { _electron } from 'playwright-core'
+import { openaiFixture } from './openai-fixture.mjs'
 import { ownerClient, waitFor } from './owner-client.mjs'
 
 const requireDesktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url))
@@ -17,7 +18,7 @@ const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
 const composeFiles = process.env.COMPOSE_FILE ? [] : ['-f', 'docker-compose.yml', '-f', 'tests/compose.yml']
 
 // Starts the desktop app with its own profile.
-async function openLauncher(t) {
+async function openLauncher(t, env = {}) {
   const profile = await mkdtemp(join(tmpdir(), 'openborg-desktop-'))
   let electron
   t.after(async () => {
@@ -28,15 +29,23 @@ async function openLauncher(t) {
   electron = await _electron.launch({
     executablePath: installer || requireDesktop('electron'),
     args: [...(installer ? [] : [fileURLToPath(desktop)]), '--user-data-dir=' + profile],
+    // A Linux autostart entry goes to this profile, not the computer's own.
+    env: { ...process.env, XDG_CONFIG_HOME: profile, ...env },
     chromiumSandbox: true,
   })
-  return { electron, launcher: await electron.firstWindow() }
+  return { electron, launcher: await electron.firstWindow(), profile }
+}
+
+// The server form is under Connect to another server…, unless the app connected to a server before.
+async function fillServer(launcher, address) {
+  if (!await launcher.getByLabel('Server address').isVisible()) await launcher.getByText('Connect to another server…', { exact: true }).click()
+  await launcher.getByLabel('Server address').fill(address)
 }
 
 // Starts the desktop app, connects to the server, and signs in.
 async function openWorkspace(t, { withEnvPassword = false } = {}) {
   const { electron, launcher } = await openLauncher(t)
-  await launcher.getByLabel('Server address').fill(origin)
+  await fillServer(launcher, origin)
   const opening = electron.waitForEvent('window')
   await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
   const page = await opening
@@ -52,6 +61,99 @@ async function openWorkspace(t, { withEnvPassword = false } = {}) {
   await page.getByLabel('Owner password').waitFor({ state: 'hidden' })
   return { electron, page }
 }
+
+test('the launcher names itself and says when Docker cannot run OpenBorg on this computer', async t => {
+  // A Docker whose engine does not answer, as when Docker Desktop or OrbStack is not running.
+  const { electron, launcher } = await openLauncher(t, { DOCKER_HOST: 'unix:///nonexistent/openborg-test-docker.sock', OPENBORG_DESKTOP_KEY_PORT: '4071' })
+  assert.equal(await launcher.title(), 'OpenBorg Launcher')
+  await launcher.getByRole('heading', { name: 'OpenBorg Launcher', exact: true }).waitFor()
+  const note = launcher.locator('#docker')
+  await note.getByText('Docker is not running. Start Docker Desktop or OrbStack, then connect.', { exact: true }).waitFor().catch(async error => {
+    // What the launcher was told, for a failure on a computer where Docker answers differently.
+    const said = await electron.evaluate(() => process.getBuiltinModule('node:child_process').execFileSync('sh', ['-c', 'echo "DOCKER_HOST=$DOCKER_HOST PATH=$PATH"; docker info --format "{{.ServerVersion}}" 2>&1; echo "exit=$?"'], { encoding: 'utf8' }))
+    throw new Error(error.message + '\nDocker said: ' + said + '\nThe launcher was told: ' + JSON.stringify(await launcher.evaluate(() => window.openborgLauncher.own())))
+  })
+  assert.equal(await launcher.getByRole('button', { name: 'Start OpenBorg', exact: true }).isDisabled(), true)
+  // Connecting to this computer says the same, instead of Docker's own words.
+  await fillServer(launcher, 'http://localhost:4999')
+  await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
+  await launcher.locator('#status').getByText(/Docker is not running\. Start Docker Desktop or OrbStack, then connect\.$/).waitFor({ timeout: 60_000 })
+})
+
+test('the launcher shows the Docker note only when Docker does not answer, and asks for a model key before it starts OpenBorg', async t => {
+  const { launcher } = await openLauncher(t, { OPENBORG_DESKTOP_KEY_PORT: '4071' })
+  await launcher.getByRole('heading', { name: 'OpenBorg Launcher', exact: true }).waitFor()
+  // The hint shows once the launcher's check has answered.
+  await launcher.getByText('Add a model key in the Key vault to start.', { exact: true }).waitFor()
+  // Docker answers on Linux and macOS test machines, but not on GitHub's Windows runners.
+  let version = ''
+  try { version = execFileSync('docker', ['info', '--format', '{{.ServerVersion}}'], { encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch {}
+  assert.equal(await launcher.locator('#docker').isVisible(), !version, 'Docker ' + (version || 'does not answer'))
+  assert.equal(await launcher.getByRole('button', { name: 'Start OpenBorg', exact: true }).isDisabled(), true)
+  // The address form waits under its link.
+  assert.equal(await launcher.getByLabel('Server address').isVisible(), false)
+})
+
+test('Start OpenBorg makes an OpenBorg on this computer, without a .env file or password, and opens it again next time', {
+  timeout: 1_500_000, skip: !process.env.OPENBORG_TEST_DESKTOP_START && 'Set OPENBORG_TEST_DESKTOP_START=1 where the images of this version are in local Docker',
+}, async t => {
+  const project = 'openborg-desktop-test-' + Date.now()
+  const profile = await mkdtemp(join(tmpdir(), 'openborg-desktop-'))
+  const installer = process.env.OPENBORG_TEST_DESKTOP_PATH
+  // The app's own key port may be held by an OpenBorg desktop app on this computer, so the test uses another.
+  const env = { ...process.env, XDG_CONFIG_HOME: profile, OPENBORG_DESKTOP_PROJECT: project, OPENBORG_DESKTOP_KEY_PORT: '4071' }
+  const launch = () => _electron.launch({
+    executablePath: installer || requireDesktop('electron'),
+    args: [...(installer ? [] : [fileURLToPath(desktop)]), '--user-data-dir=' + profile], env, chromiumSandbox: true,
+  })
+  let electron
+  t.after(async () => {
+    await electron?.close()
+    execFileSync('docker', ['compose', '-p', project, 'down', '-v', '--remove-orphans'], { stdio: 'ignore', timeout: 300_000 })
+    await rm(profile, { recursive: true, force: true })
+  })
+  electron = await launch()
+  // Linux without a keyring asks before it keeps keys unencrypted; the owner agrees.
+  await electron.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }) })
+  const launcher = await electron.firstWindow()
+  const start = launcher.getByRole('button', { name: 'Start OpenBorg', exact: true })
+  await launcher.getByText('Add a model key in the Key vault to start.', { exact: true }).waitFor()
+
+  // The Key vault opens from the launcher, and a key there lets OpenBorg start.
+  const vaultOpening = electron.waitForEvent('window')
+  await launcher.getByRole('button', { name: 'Key vault', exact: true }).click()
+  const vault = await vaultOpening
+  assert.equal(await vault.title(), 'Key vault')
+  await vault.getByLabel('Provider', { exact: true }).selectOption('anthropic')
+  await vault.getByLabel('Name', { exact: true }).fill('Team key')
+  await vault.getByLabel('Key', { exact: true }).fill('sk-ant-desktop-start-' + Date.now())
+  await vault.getByRole('button', { name: 'Add key', exact: true }).click()
+  await vault.getByText('Team key', { exact: false }).first().waitFor()
+  await vault.close()
+  await launcher.waitForFunction(() => !document.querySelector('#start').disabled)
+
+  // Nobody types an address or a password: the workspace opens signed in.
+  const workspace = timeout => waitFor(() => electron.windows().find(window => window.url().startsWith('http')), 'the workspace window', timeout)
+  await start.click()
+  let page = await workspace(1_200_000)
+  await page.getByRole('heading', { name: 'Create your first agent' }).waitFor({ timeout: 120_000 })
+  assert.equal(await page.getByLabel('Owner password').count(), 0)
+  const origin = new URL(page.url()).origin
+  assert.notEqual(origin, 'http://localhost:4080')
+  // The app keeps its keys, and its folder holds only the Compose files.
+  assert.deepEqual(await page.evaluate(async () => (await fetch('/api/managed')).json()), { sharedKeys: true, keyManager: 'desktop' })
+  const folder = join(profile, 'openborg')
+  assert.deepEqual((await readdir(folder)).sort(), ['compose.images.yml', 'docker-compose.yml'])
+  const running = execFileSync('docker', ['compose', '-p', project, 'ps', '--format', '{{.Service}}'], { encoding: 'utf8' }).split(/\s+/).filter(Boolean).sort()
+  assert.deepEqual(running, ['api', 'db', 'dispatcher', 'egress', 'runtime'])
+
+  // Opening the app again opens the same OpenBorg again, signed in.
+  await electron.close()
+  electron = await launch()
+  page = await workspace(300_000)
+  await page.getByRole('heading', { name: 'Create your first agent' }).waitFor({ timeout: 120_000 })
+  assert.equal(new URL(page.url()).origin, origin)
+})
 
 test('the desktop client opens links to other sites in the system browser', { timeout: 60_000 }, async t => {
   const { electron, page } = await openWorkspace(t)
@@ -189,13 +291,19 @@ test('the desktop app keeps the model keys of the local OpenBorg, and agents use
     compose('up', '-d', '--no-build', 'api', 'dispatcher')
     await waitFor(async () => (await fetch(origin + '/health').catch(() => undefined))?.ok, 'OpenBorg after the test')
   })
-  const { electron, launcher } = await openLauncher(t)
+  const { electron, launcher, profile } = await openLauncher(t)
   // The owner confirms each change in a dialog of the app.
-  await electron.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }) })
+  await electron.evaluate(({ dialog }) => {
+    globalThis.asked = []
+    dialog.showMessageBox = async (_window, options) => { globalThis.asked.push(options.message); return { response: 0 } }
+  })
   const opening = electron.waitForEvent('window')
   await electron.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('model-keys').click())
   const keys = await opening
   await keys.getByText('No keys yet.', { exact: true }).waitFor()
+  // Only what applies shows: the endpoint for a compatible key, and the login choice once the app keeps keys.
+  assert.equal(await keys.getByLabel('Endpoint', { exact: true }).isVisible(), false)
+  assert.equal(await keys.getByRole('checkbox', { name: /Open at login/ }).isVisible(), false)
   assert.equal(await keys.evaluate(() => typeof window.openborgLauncher), 'undefined')
   // A real key, given for a live check, completes the task. A made-up one shows where the call went.
   const live = process.env.OPENBORG_LIVE_DESKTOP_ANTHROPIC_KEY
@@ -204,7 +312,10 @@ test('the desktop app keeps the model keys of the local OpenBorg, and agents use
   await keys.getByLabel('Name', { exact: true }).fill('Team key')
   await keys.getByLabel('Key', { exact: true }).fill(secret)
   await keys.getByRole('button', { name: 'Add key', exact: true }).click()
-  await keys.getByText('Anthropic · ends in ' + secret.slice(-4), { exact: true }).waitFor()
+  await keys.getByText('Anthropic · ends in ' + secret.slice(-4) + ' · 0 today', { exact: true }).waitFor()
+  // Without a keyring, as on a bare Linux, nothing is kept unencrypted until the owner agrees.
+  const plain = await keys.locator('#keychain').isVisible()
+  assert.equal((await electron.evaluate(() => globalThis.asked)).includes('Keep the model keys without encryption?'), plain)
   assert.ok(!(await keys.content()).includes(secret), 'The window never shows a whole key')
 
   await keys.getByLabel('Port', { exact: true }).fill(new URL(origin).port || '80')
@@ -232,19 +343,25 @@ test('the desktop app keeps the model keys of the local OpenBorg, and agents use
   assert.deepEqual(listed.map(key => [key.name, key.provider, key.selected]), [['Team key', 'anthropic', false]])
   assert.ok(!JSON.stringify(listed).includes(secret), 'OpenBorg never holds the key')
   // The owner chooses the key for the agent in its model settings, in the workspace of the same app.
-  await launcher.getByLabel('Server address').fill(origin)
+  await fillServer(launcher, origin)
   const workspace = electron.waitForEvent('window')
   await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
   const page = await workspace
   await page.getByLabel('Owner password').fill(process.env.OPENBORG_PASSWORD)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await page.getByRole('button', { name: agent.name }).first().click()
-  await page.getByRole('button', { name: /^Change model/ }).click()
-  const picker = page.getByRole('dialog').getByLabel('Shared Anthropic key')
-  await picker.locator('option', { hasText: 'The first Anthropic key' }).waitFor({ state: 'attached' })
+  // Under the agent's name: the key its calls use (the provider's first until the owner chooses) and the model.
+  await page.getByRole('button', { name: 'Change key and model (Team key, ' + agent.model + ')', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Agent key and model' })
+  const picker = dialog.getByLabel('Key', { exact: true })
+  await dialog.getByText('The OpenBorg desktop app on this computer keeps the model keys.', { exact: true }).waitFor()
+  // Every key of the app is listed, grouped by provider, and the choice is saved with the model.
+  await picker.locator('optgroup[label="Anthropic"] option', { hasText: 'Team key' }).waitFor({ state: 'attached' })
   await picker.selectOption({ label: 'Team key' })
-  await waitFor(async () => (await owner.request('/api/agents/' + agent.id + '/cloud-keys'))[0].selected, 'the chosen key')
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click()
+  assert.equal(await dialog.getByLabel('Provider', { exact: true }).inputValue(), 'anthropic')
+  await dialog.getByRole('button', { name: 'Save model' }).click()
+  await waitFor(async () => (await owner.request('/api/agents/' + agent.id + '/cloud-keys')).find(key => key.name === 'Team key')?.selected, 'the chosen key')
+  await page.getByRole('button', { name: 'Change key and model (Team key, ' + agent.model + ')', exact: true }).waitFor()
   await page.getByRole('button', { name: 'Start computer' }).click()
   await page.getByLabel('Read-only Linux desktop').locator('canvas').waitFor({ timeout: 90_000 })
   // The model call goes through the app, which adds the key. Anthropic refuses a made-up key, so the run says so.
@@ -257,11 +374,109 @@ test('the desktop app keeps the model keys of the local OpenBorg, and agents use
   if (live) assert.equal(finished.status, 'completed', finished.error)
   else assert.equal(finished.error, 'Anthropic API request failed (HTTP 401)')
 
-  await keys.getByRole('button', { name: 'Give the keys back to its .env file', exact: true }).click()
-  await keys.getByRole('button', { name: 'Use these keys', exact: true }).waitFor({ timeout: 240_000 })
+  // On a Mac, Touch ID can guard changes: a refused prompt changes nothing. Elsewhere the switch is not offered.
+  const touchId = keys.getByRole('checkbox', { name: /Ask for Touch ID/ })
+  if (process.platform === 'darwin') {
+    await electron.evaluate(({ systemPreferences }) => {
+      globalThis.touch = []
+      systemPreferences.canPromptTouchID = () => true
+      systemPreferences.promptTouchID = async reason => { globalThis.touch.push(reason); if (globalThis.denyTouch) throw new Error('denied') }
+    })
+    await keys.reload()
+    await touchId.check()
+    await waitFor(async () => (await electron.evaluate(() => globalThis.touch)).length === 1, 'Touch ID to turn on')
+    await electron.evaluate(() => { globalThis.denyTouch = true })
+    await keys.getByRole('button', { name: 'Change Team key', exact: true }).click()
+    await keys.getByLabel('Name', { exact: true }).fill('Renamed')
+    await keys.getByRole('button', { name: 'Save', exact: true }).click()
+    await keys.getByText('Touch ID did not confirm it, so nothing changed.').waitFor()
+    await keys.getByRole('button', { name: 'Cancel', exact: true }).click()
+    assert.ok(await keys.getByText('Team key', { exact: true }).isVisible())
+    await electron.evaluate(() => { globalThis.denyTouch = false })
+  } else assert.equal(await touchId.isVisible(), false)
+
+  // The app logs the call, and a daily limit stops the key: the next task says so.
+  await keys.getByRole('button', { name: 'Change Team key', exact: true }).click()
+  await keys.getByLabel('Daily request limit', { exact: true }).fill('1')
+  await keys.getByRole('button', { name: 'Save', exact: true }).click()
+  await keys.getByText('Anthropic · ends in ' + secret.slice(-4) + ' · 1 of 1 today', { exact: true }).waitFor()
+  const usage = keys.getByRole('table')
+  await usage.getByRole('row').filter({ hasText: 'Team key' }).filter({ hasText: agent.id.slice(0, 8) }).filter({ hasText: live ? 'OK' : 'HTTP 401' }).first().waitFor()
+  const limited = await owner.request('/api/agents/' + agent.id + '/runs', { prompt: 'Reply with the word hello and nothing else.' }, 201)
+  const stopped = await waitFor(async () => {
+    const runs = await owner.request('/api/agents/' + agent.id + '/runs')
+    const found = (runs.runs ?? runs).find(item => item.id === limited.id)
+    return found?.status === 'failed' && found
+  }, 'the run over the daily limit', 120_000)
+  assert.equal(stopped.error, 'This Anthropic key reached its daily request limit. Raise it in the OpenBorg desktop app: OpenBorg → Key vault.')
+  await usage.getByRole('row').filter({ hasText: 'Daily limit reached' }).first().waitFor({ timeout: 10_000 })
+
+  // An OpenAI-compatible key carries its endpoint: here a model fixture on this computer, which only the app reaches.
+  const seenKeys = []
+  const endpoint = createServer((request, response) => {
+    let body = ''
+    request.on('data', chunk => { body += chunk }).on('end', () => {
+      seenKeys.push(request.headers.authorization)
+      openaiFixture(JSON.parse(body), response)
+    })
+  })
+  await new Promise(resolve => endpoint.listen(0, '127.0.0.1', resolve))
+  t.after(() => endpoint.close())
+  await keys.getByLabel('Provider', { exact: true }).selectOption('compatible')
+  await keys.getByLabel('Name', { exact: true }).fill('Local fixture')
+  await keys.getByLabel('Endpoint', { exact: true }).fill('http://127.0.0.1:' + endpoint.address().port + '/v1')
+  await keys.getByLabel('Key', { exact: true }).fill('sk-compatible-fixture')
+  await keys.getByRole('button', { name: 'Add key', exact: true }).click()
+  await keys.getByText(/^OpenAI-compatible · http:\/\/127\.0\.0\.1:\d+\/v1 · ends in ture · 0 today$/).waitFor()
+
+  // Open at login: on Linux an autostart entry in this profile; elsewhere the system's login item, stubbed here.
+  if (process.platform !== 'linux') {
+    await electron.evaluate(({ app }) => {
+      let on = false
+      app.getLoginItemSettings = () => ({ openAtLogin: on })
+      app.setLoginItemSettings = settings => { on = settings.openAtLogin }
+    })
+  }
+  const loginOn = () => process.platform === 'linux'
+    ? readFile(join(profile, 'autostart', 'openborg-desktop.desktop'), 'utf8').then(text => text.includes('--hidden'), () => false)
+    : electron.evaluate(({ app }) => app.getLoginItemSettings().openAtLogin)
+  await keys.getByRole('checkbox', { name: /Open at login/ }).check()
+  await waitFor(loginOn, 'the login item')
+  await keys.getByRole('checkbox', { name: /Open at login/ }).uncheck()
+  await waitFor(async () => !await loginOn(), 'no login item')
+
+  // While the app keeps the keys, closing every window leaves it running in the tray, and the agents keep their keys.
+  await electron.evaluate(({ BrowserWindow }) => { for (const window of BrowserWindow.getAllWindows()) window.close() })
+  await waitFor(() => electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length === 0), 'closed windows')
+  const compatible = await owner.request('/api/agents', { name: 'Desktop compatible ' + Date.now(), provider: 'compatible', model: 'fixture/model' }, 201)
+  await owner.request('/api/agents/' + compatible.id + '/computer', { action: 'start' })
+  await waitFor(async () => (await owner.request('/api/agents/' + compatible.id + '/computer')).status === 'running', 'the computer', 120_000)
+  const compatibleRun = await owner.request('/api/agents/' + compatible.id + '/runs', { prompt: 'Check the tools.' }, 201)
+  const done = await waitFor(async () => {
+    const runs = await owner.request('/api/agents/' + compatible.id + '/runs')
+    const found = (runs.runs ?? runs).find(item => item.id === compatibleRun.id)
+    return ['completed', 'failed'].includes(found?.status) && found
+  }, 'the compatible run through the desktop app', 180_000)
+  assert.equal(done.status, 'completed', done.error)
+  assert.match(done.output, /Compatible tools connected\./)
+  assert.equal(seenKeys.length, 3)
+  assert.ok(seenKeys.every(key => key === 'Bearer sk-compatible-fixture'), 'The endpoint gets the key from the app')
+
+  // Starting the app again, as from the applications menu, shows the running app and ends the second start.
+  const showing = electron.waitForEvent('window')
+  const again = spawn(process.env.OPENBORG_TEST_DESKTOP_PATH || requireDesktop('electron'),
+    [...(process.env.OPENBORG_TEST_DESKTOP_PATH ? [] : [fileURLToPath(desktop)]), '--user-data-dir=' + profile], { stdio: 'ignore' })
+  assert.equal(await new Promise(resolve => again.once('exit', resolve)), 0)
+  await (await showing).getByLabel('Server address').waitFor()
+  const reopening = electron.waitForEvent('window')
+  await electron.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('model-keys').click())
+  const keysAgain = await reopening
+  await keysAgain.getByRole('button', { name: 'Give the keys back to its .env file', exact: true }).click()
+  await keysAgain.getByRole('button', { name: 'Use these keys', exact: true }).waitFor({ timeout: 240_000 })
   const restored = await readFile(envFile, 'utf8')
   assert.ok(restored.split('\n').includes('ANTHROPIC_API_KEY=' + secret), 'The key is back in .env')
   assert.doesNotMatch(restored, /OPENBORG_KEY_MANAGER|OPENBORG_RELAY_TOKEN/)
+  assert.ok(restored.split('\n').includes('OPENBORG_COMPATIBLE_API_KEY=sk-compatible-fixture'), 'The compatible key is back in .env')
 })
 
 test('the desktop client can watch and take over a Linux computer', { timeout: 120_000 }, async t => {

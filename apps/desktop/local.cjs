@@ -1,7 +1,9 @@
 'use strict'
 
 const { execFile } = require('node:child_process')
-const { existsSync, readFileSync, renameSync, statSync, writeFileSync } = require('node:fs')
+const { randomBytes } = require('node:crypto')
+const { createServer } = require('node:net')
+const { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
 const { delimiter, isAbsolute, join } = require('node:path')
 
@@ -21,31 +23,31 @@ function dockerSaid(stderr) {
   return String(stderr).split('\n').map(line => line.trim()).filter(Boolean).at(-1)
 }
 
+const notFound = 'Docker was not found on this computer.'
+// What to tell the owner when Docker cannot run a local OpenBorg, from Docker's own error.
+const dockerAdvice = {
+  missing: 'Docker is not installed on this computer. To run OpenBorg here, install Docker Desktop or OrbStack.',
+  stopped: 'Docker is not running. Start Docker Desktop or OrbStack, then connect.',
+}
+function dockerProblem(message) {
+  if (message === notFound) return 'missing'
+  // Older and newer Docker CLIs on macOS and Linux, and Docker Desktop's named pipe on Windows.
+  if (/Cannot connect to the Docker daemon|failed to connect to the docker API|daemon is running|error during connect|docker_engine|dockerDesktopLinuxEngine/i.test(message)) return 'stopped'
+  return undefined
+}
+// Whether Docker answers: running, stopped (installed but its engine does not answer), or missing.
+async function dockerState(run = docker) {
+  try {
+    // Some Docker CLIs print nothing and succeed when the engine does not answer, so only a version counts.
+    return (await run(['info', '--format', '{{.ServerVersion}}'], 8_000)).trim() ? 'running' : 'stopped'
+  } catch (error) {
+    return dockerProblem(error.message) ?? 'stopped'
+  }
+}
+
 // The Docker context the app uses once it has started a Docker itself. Until then, Docker's current context.
 let context
 function useContext(name) { context = name }
-
-function docker(args, timeout = 20_000) {
-  const command = dockerCommand()
-  if (!command) return Promise.reject(new Error('Docker was not found on this computer.'))
-  const env = context ? { ...process.env, DOCKER_CONTEXT: context } : undefined
-  return new Promise((resolve, reject) => {
-    execFile(command, args, { timeout, windowsHide: true, maxBuffer: 8 << 20, env }, (error, stdout, stderr) => {
-      if (!error) return resolve(stdout)
-      const said = dockerSaid(stderr)
-      reject(new Error(said ? 'Docker says: ' + said : 'Docker did not answer.'))
-    })
-  })
-}
-
-// Whether Docker answers on the context the app uses.
-async function dockerAnswers(run = docker) {
-  try {
-    return Boolean((await run(['info', '--format', '{{.ServerVersion}}'], 10_000)).trim())
-  } catch {
-    return false
-  }
-}
 
 // The name of the Docker context in use, and the names of all contexts, or nothing when Docker's command is missing.
 async function dockerContexts(run = docker) {
@@ -55,6 +57,19 @@ async function dockerContexts(run = docker) {
   } catch {
     return undefined
   }
+}
+
+function docker(args, timeout = 20_000, env = undefined) {
+  const command = dockerCommand()
+  if (!command) return Promise.reject(new Error(notFound))
+  if (context) env = { DOCKER_CONTEXT: context, ...env }
+  return new Promise((resolve, reject) => {
+    execFile(command, args, { timeout, windowsHide: true, maxBuffer: 8 << 20, ...env && { env: { ...process.env, ...env } } }, (error, stdout, stderr) => {
+      if (!error) return resolve(stdout)
+      const said = dockerSaid(stderr)
+      reject(new Error(said ? 'Docker says: ' + said : 'Docker did not answer.'))
+    })
+  })
 }
 
 // The Compose project whose OpenBorg web service is published on this port of this computer, from `docker inspect`.
@@ -113,7 +128,7 @@ async function startLocal(port, run = docker, exists = existsSync) {
     }
     return undefined
   } catch (error) {
-    return error.message
+    return dockerAdvice[dockerProblem(error.message)] ?? error.message
   }
 }
 
@@ -197,4 +212,57 @@ async function answering(origin, seconds = 90, request = fetch) {
   return 'Docker started OpenBorg, but it is not answering yet. Connect again in a moment.'
 }
 
-module.exports = { answering, applyEnv, changeEnv, dockerAnswers, dockerBridge, dockerContexts, useContext, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }
+// The OpenBorg the desktop app makes and runs itself. Its secrets live in the app's encrypted store and reach Compose
+// as variables: its folder holds only the Compose files, never a .env file.
+function newOwn(port, project = 'openborg-desktop') {
+  const secret = bytes => randomBytes(bytes).toString('hex')
+  return {
+    project, port: String(port),
+    secrets: {
+      OPENBORG_PASSWORD: secret(18), RUNTIME_OWNER_TOKEN: secret(32), RUNTIME_RUN_TOKEN: secret(32),
+      OPENBORG_VAULT_KEY: secret(32), POSTGRES_PASSWORD: secret(24),
+    },
+  }
+}
+
+// The first port from 4090 that nothing on this computer listens on, so it can run beside an OpenBorg on 4080.
+async function freePort(from = 4090) {
+  for (let port = from; port < from + 100; port++) {
+    const free = await new Promise(resolve => {
+      const server = createServer().once('error', () => resolve(false))
+      server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)))
+    })
+    if (free) return port
+  }
+  throw new Error('No free port from ' + from + ' to ' + (from + 99) + ' on this computer.')
+}
+
+// What Compose reads for it: the secrets, its name and port, the version of its images, and the app as its key
+// manager. Provider keys are empty, so the app's keys are the only ones, even when it was started from a shell.
+function ownEnv(own, { version, manager }) {
+  return {
+    ANTHROPIC_API_KEY: '', OPENAI_API_KEY: '', XAI_API_KEY: '', GEMINI_API_KEY: '', OPENROUTER_API_KEY: '', OPENBORG_COMPATIBLE_API_KEY: '',
+    ...own.secrets, ...manager,
+    COMPOSE_PROJECT_NAME: own.project, OPENBORG_VERSION: version,
+    OPENBORG_PORT: own.port, OPENBORG_ORIGIN: 'http://localhost:' + own.port,
+    OPENBORG_EGRESS_CONTAINER: own.project + '-egress', OPENBORG_COMPUTERS_ON: '1',
+  }
+}
+
+const ownCompose = ['docker-compose.yml', 'compose.images.yml']
+
+// Puts the app's Compose files in the installation's folder and starts it. The first start downloads the images and
+// takes a few minutes; later ones also bring it to the app's version. Resolves to a sentence when it cannot.
+async function startOwn(own, { folder, files, env }, run = docker) {
+  try {
+    mkdirSync(folder, { recursive: true })
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text)
+    await run(['compose', '-p', own.project, '--project-directory', folder, ...ownCompose.flatMap(name => ['-f', join(folder, name)]),
+      'up', '-d', '--no-build', '--wait'], 1_200_000, env)
+    return undefined
+  } catch (error) {
+    return dockerAdvice[dockerProblem(error.message)] ?? error.message
+  }
+}
+
+module.exports = { dockerContexts, useContext, freePort, newOwn, ownCompose, ownEnv, startOwn, dockerAdvice, dockerState, answering, applyEnv, changeEnv, dockerBridge, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }

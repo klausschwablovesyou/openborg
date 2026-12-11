@@ -2,13 +2,62 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.32.0
+
+2026-12-11
+
+- When Docker is not running, the desktop launcher starts it before **Start OpenBorg** or a stopped OpenBorg on this computer. It finds Docker Desktop, Colima, OrbStack and Docker Engine, asks which one to start when several are installed, and can remember the choice. The Docker note then says which Docker it starts, and Start OpenBorg no longer waits for it. With `DOCKER_HOST` set, it starts nothing.
+- After an OpenBorg on this computer opens, the launcher offers once to start its Docker when you sign in to the computer, unless that is already on or turned off in that Docker's own settings. **Start at sign-in** adds a login item for that Docker, such as `org.openborg.docker.colima`, or enables the systemd service of Docker Desktop on Linux and Docker Engine. **No** is remembered, and the launcher does not ask again for that Docker.
+- `bin/openborg restore` works with the bash 3.2 that macOS ships: it failed there on a snapshot's volume list before restoring anything.
+
+## 1.31.1
+
+2026-12-11 · [Release v1.31.1](https://github.com/ktamas77/openborg/releases/tag/v1.31.1)
+
+- The release of 1.31.0, with the same features. Its tag was pushed, but no release was published, because a launcher test expected Docker to answer on GitHub's Windows runners. The test now expects the Docker note exactly when Docker on the test machine does not answer.
+
+## 1.31.0
+
+2026-12-11
+
+- **Start OpenBorg** in the desktop app's launcher runs an OpenBorg on this computer without any setup: it generates the passwords and tokens and keeps them encrypted with the model keys, starts the Compose files of its own release in Docker on a free port from 4090, uses the app as the key manager, and opens the workspace signed in. There is no `.env` file, address, port or password to enter. It starts once a model key is in the vault, waits while Docker is not running, opens the same OpenBorg again on the app's next start, and brings it to the app's version after an update.
+- The launcher's **Key vault** button opens the model keys window, now called **Key vault** in the app's menus too. **Connect to another server…** keeps the address form for remote servers and OpenBorg installations you made yourself, which keep their `.env` file and password as before.
+- The Docker note in the launcher has an icon and shows whenever Docker is not running or not installed.
+- `OPENBORG_COMPUTERS_ON=1` keeps agents' computers on: a new agent's computer starts at once, and the computers the owner left on start again with OpenBorg. A computer the owner stops stays off. Installations made by the desktop app set it.
+- `OPENBORG_EGRESS_CONTAINER` names the egress container, so the desktop app's OpenBorg can run beside another one.
+
+## 1.30.0
+
+2026-12-11
+
+- The desktop app's first window is now called **OpenBorg Launcher**.
+- For an OpenBorg on this computer, the launcher says when Docker Desktop or OrbStack is not running, or Docker is not installed, and clears the note once Docker answers. Connecting with Docker stopped says the same, instead of Docker's own error, for older and newer Docker versions and for Docker Desktop on Windows.
+
+## 1.29.0
+
+2026-12-10 · [Release v1.29.0](https://github.com/ktamas77/openborg/releases/tag/v1.29.0)
+
+- Under each agent's name, the workspace shows the key its model calls use and its model, such as *Team key · claude-sonnet-4-6*, or *Anthropic key from .env* when the keys are in `.env`.
+- The **Agent key and model** dialog (formerly **Agent model**) lists every key from OpenBorg Cloud or the desktop app, grouped by provider. Choosing a key chooses its provider, and **Save** stores the key with the model. Before, the key list showed only the current provider's keys and saved on change.
+- **Settings** and the **Agent key and model** dialog say where the model keys come from: OpenBorg Cloud, the OpenBorg desktop app, or the installation's `.env` file, and how to move them between the desktop app and `.env`.
+
+## 1.28.0
+
+2026-12-10 · [Release v1.28.0](https://github.com/ktamas77/openborg/releases/tag/v1.28.0)
+
+- The desktop app logs every model call it relays, with the time, key, agent and result, and shows today's count per key and the recent calls under **Model keys**.
+- A key in the desktop app can have a daily request limit. Past it the app refuses the call, and the task says the key reached its limit.
+- On a Mac with Touch ID, the desktop app can ask for it before model keys are changed, deleted or moved.
+- On Linux without a keyring, the desktop app asks before it keeps model keys unencrypted.
+
 ## 1.27.0
 
-2026-12-10
+2026-12-10 · [Release v1.27.0](https://github.com/ktamas77/openborg/releases/tag/v1.27.0)
 
-- When Docker is not running, the desktop app starts it before a stopped local OpenBorg. It finds Docker Desktop, Colima, OrbStack and Docker Engine, asks which one to start when several are installed, and can remember the choice.
-- After a local OpenBorg opens, the app offers once to start its Docker when you sign in to the computer, unless that is already on or turned off in that Docker's own settings. **Start at sign-in** adds a login item for that Docker, such as `org.openborg.docker.colima`, or enables the systemd service of Docker Desktop on Linux and Docker Engine. **No** is remembered, and the app does not ask again for that Docker.
-- `bin/openborg restore` works with the bash 3.2 that macOS ships: it failed there on a snapshot's volume list before restoring anything.
+- While the desktop app keeps the model keys of an installation, it stays in the tray (the menu bar on macOS) when its windows close, so agents keep their keys on Windows and Linux too. The tray offers **Open OpenBorg**, **Model keys…**, **Open at login** and **Quit OpenBorg**.
+- **Open at login** starts the app with no window when you sign in: a login item on macOS and Windows, an XDG autostart entry on Linux.
+- The desktop app keeps OpenAI-compatible keys too, each with its endpoint, such as a local Ollama, and with no key if the endpoint needs none. **Use these keys** moves `OPENBORG_COMPATIBLE_API_KEY` and the endpoint from `.env` into the app.
+- Fixed: a hidden control in the desktop app's windows could still show.
 
 ## 1.26.0
 
