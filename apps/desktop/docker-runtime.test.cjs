@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict')
 const test = require('node:test')
-const { join } = require('node:path')
+const { win32 } = require('node:path')
 const { choices, contextOf, fromContext, installed, signInStart, start, startAtSignIn, startCommand } = require('./docker-runtime.cjs')
 
 // A computer with these files, and commands that answer from `answers` by their command line.
@@ -38,7 +38,7 @@ test('desktop finds each kind of Docker installed on this computer', () => {
   assert.equal(installed(mac)[2].command, '/opt/homebrew/bin/colima')
   const linux = computer('linux', { '/opt/docker-desktop': 1, '/usr/bin/dockerd': 1 })
   assert.deepEqual(installed(linux).map(docker => docker.kind), ['docker-desktop', 'engine'])
-  const windows = computer('win32', { [join('C:\\Program Files', 'Docker', 'Docker', 'Docker Desktop.exe')]: 1 })
+  const windows = computer('win32', { [win32.join('C:\\Program Files', 'Docker', 'Docker', 'Docker Desktop.exe')]: 1 })
   assert.deepEqual(installed(windows).map(docker => docker.kind), ['docker-desktop'])
   assert.deepEqual(installed(computer('darwin')), [])
 })

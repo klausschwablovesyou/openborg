@@ -7,7 +7,10 @@
 const { execFile, spawn } = require('node:child_process')
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
-const { dirname, join } = require('node:path')
+const { dirname, posix, win32 } = require('node:path')
+
+// Paths as the computer described writes them, which the tests describe for every platform on any of them.
+const paths = system => system.platform === 'win32' ? win32 : posix
 
 const names = { 'docker-desktop': 'Docker Desktop', colima: 'Colima', orbstack: 'OrbStack', engine: 'Docker Engine' }
 // The login item this app adds, where the Docker kind has no setting of its own the app can turn on. Its name says
@@ -33,17 +36,17 @@ const localSystem = () => ({
 
 const search = system => [
   ...(system.env.PATH || '').split(system.platform === 'win32' ? ';' : ':'),
-  '/opt/homebrew/bin', '/usr/local/bin', '/home/linuxbrew/.linuxbrew/bin', join(system.home, '.local', 'bin'),
-  join(system.home, '.orbstack', 'bin'), '/usr/bin', '/usr/sbin',
+  '/opt/homebrew/bin', '/usr/local/bin', '/home/linuxbrew/.linuxbrew/bin', paths(system).join(system.home, '.local', 'bin'),
+  paths(system).join(system.home, '.orbstack', 'bin'), '/usr/bin', '/usr/sbin',
 ].filter(Boolean)
 
-const command = (system, name) => search(system).map(folder => join(folder, name)).find(path => system.exists(path))
+const command = (system, name) => search(system).map(folder => paths(system).join(folder, name)).find(path => system.exists(path))
 
 function application(system, name) {
-  return [join('/Applications', name), join(system.home, 'Applications', name)].find(path => system.exists(path))
+  return [paths(system).join('/Applications', name), paths(system).join(system.home, 'Applications', name)].find(path => system.exists(path))
 }
 
-const desktopExe = system => join(system.env.ProgramFiles || 'C:\\Program Files', 'Docker', 'Docker', 'Docker Desktop.exe')
+const desktopExe = system => paths(system).join(system.env.ProgramFiles || 'C:\\Program Files', 'Docker', 'Docker', 'Docker Desktop.exe')
 
 // The kinds of Docker installed here, each with what starting it needs.
 function installed(system = localSystem()) {
@@ -90,7 +93,7 @@ function startCommand(runtime, platform) {
 }
 
 // Colima runs lima and docker, which a desktop app does not find on its own PATH.
-const colimaEnv = runtime => ({ PATH: [...new Set([dirname(runtime.command), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'])].join(':') })
+const colimaEnv = runtime => ({ PATH: [...new Set([posix.dirname(runtime.command), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'])].join(':') })
 
 async function start(runtime, system = localSystem()) {
   const [program, ...args] = startCommand(runtime, system.platform)
@@ -105,19 +108,19 @@ function json(system, file) {
 // Docker Desktop keeps "Start Docker Desktop when you sign in" in its settings file, under a name that changed in 4.36.
 function desktopSetting(system) {
   const folder = {
-    darwin: join(system.home, 'Library', 'Group Containers', 'group.com.docker'),
-    win32: join(system.env.APPDATA || join(system.home, 'AppData', 'Roaming'), 'Docker'),
-    linux: join(system.home, '.docker', 'desktop'),
+    darwin: paths(system).join(system.home, 'Library', 'Group Containers', 'group.com.docker'),
+    win32: paths(system).join(system.env.APPDATA || paths(system).join(system.home, 'AppData', 'Roaming'), 'Docker'),
+    linux: paths(system).join(system.home, '.docker', 'desktop'),
   }[system.platform]
   for (const [file, key] of [['settings-store.json', 'AutoStart'], ['settings.json', 'autoStart']]) {
-    const value = json(system, join(folder, file))?.[key]
+    const value = json(system, paths(system).join(folder, file))?.[key]
     if (typeof value === 'boolean') return value
   }
   return undefined
 }
 
-const launchAgent = (system, runtime) => join(system.home, 'Library', 'LaunchAgents', label(runtime) + '.plist')
-const xdgAutostart = (system, runtime) => join(system.env.XDG_CONFIG_HOME || join(system.home, '.config'), 'autostart', label(runtime) + '.desktop')
+const launchAgent = (system, runtime) => paths(system).join(system.home, 'Library', 'LaunchAgents', label(runtime) + '.plist')
+const xdgAutostart = (system, runtime) => paths(system).join(system.env.XDG_CONFIG_HOME || paths(system).join(system.home, '.config'), 'autostart', label(runtime) + '.desktop')
 
 async function quietly(promise) {
   try { return (await promise).trim() } catch (error) { return String(error.message).trim() }
@@ -136,8 +139,8 @@ async function signInStart(runtime, system = localSystem()) {
   }
   if (runtime.kind === 'colima') {
     const brew = system.platform === 'darwin'
-      ? join(system.home, 'Library', 'LaunchAgents', 'homebrew.mxcl.colima.plist')
-      : join(system.env.XDG_CONFIG_HOME || join(system.home, '.config'), 'systemd', 'user', 'homebrew.colima.service')
+      ? paths(system).join(system.home, 'Library', 'LaunchAgents', 'homebrew.mxcl.colima.plist')
+      : paths(system).join(system.env.XDG_CONFIG_HOME || paths(system).join(system.home, '.config'), 'systemd', 'user', 'homebrew.colima.service')
     return system.exists(brew) ? 'on' : 'unset'
   }
   if (runtime.kind === 'orbstack') {
