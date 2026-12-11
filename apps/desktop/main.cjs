@@ -475,11 +475,21 @@ ipcMain.handle('openborg:own', async event => {
   let count = 0
   let problem = keyProblem
   try { count = keys().list().length } catch (error) { problem = error.message }
+  const own = keyStore?.state().own
+  // Whether it already runs, so the launcher offers to open it rather than start it.
+  const running = !!own && await fetch('http://localhost:' + own.port + '/health', { signal: AbortSignal.timeout(1500) }).then(response => response.ok, () => false)
   const state = await dockerState()
   // A stopped Docker the app can start does not keep Start OpenBorg from working: the app starts it first.
   const startable = state === 'stopped' ? startableDocker() : undefined
   const docker = startable ? 'Docker is not running. The launcher starts ' + startable.name + ' when you start or connect.' : dockerAdvice[state] ?? ''
-  return { keys: count, made: !!keyStore?.state().own, docker, dockerStarts: !!startable, problem }
+  return { keys: count, made: !!own, running, docker, dockerStarts: !!startable, problem }
+})
+
+// The launcher grows and shrinks with what it shows, such as the server form or a note about Docker.
+ipcMain.on('openborg:fit', (event, height) => {
+  if (!fromLauncher(event) || !Number.isFinite(height)) return
+  const [width] = launcher.getContentSize()
+  launcher.setContentSize(width, Math.min(900, Math.max(400, Math.ceil(height))))
 })
 
 ipcMain.handle('openborg:vault', event => {
