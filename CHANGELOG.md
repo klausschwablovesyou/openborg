@@ -2,6 +2,14 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.27.0
+
+2026-12-10
+
+- When Docker is not running, the desktop app starts it before a stopped local OpenBorg. It finds Docker Desktop, Colima, OrbStack and Docker Engine, asks which one to start when several are installed, and can remember the choice.
+- After a local OpenBorg opens, the app offers once to start its Docker when you sign in to the computer, unless that is already on or turned off in that Docker's own settings. **Start at sign-in** adds a login item named `org.openborg.docker`, or enables the systemd service of Docker Desktop on Linux and Docker Engine. **No** is remembered, and the app does not ask again for that Docker.
+- `bin/openborg restore` works with the bash 3.2 that macOS ships: it failed there on a snapshot's volume list before restoring anything.
+
 ## 1.26.0
 
 2026-12-10

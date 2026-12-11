@@ -1,0 +1,219 @@
+'use strict'
+
+// The Docker that runs a local OpenBorg: which kinds are installed on this computer, which one Docker's current context
+// uses, how to start one, and whether it starts when the owner signs in to the computer. Everything that touches the
+// system comes in through `system`, so that the tests can describe a computer.
+
+const { execFile, spawn } = require('node:child_process')
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const { homedir } = require('node:os')
+const { dirname, join } = require('node:path')
+
+const names = { 'docker-desktop': 'Docker Desktop', colima: 'Colima', orbstack: 'OrbStack', engine: 'Docker Engine' }
+// The login item this app adds, where the Docker kind has no setting of its own the app can turn on.
+const label = 'org.openborg.docker'
+
+function run(command, args, { timeout = 20_000, env } = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(command, args, { timeout, windowsHide: true, maxBuffer: 8 << 20, env: env && { ...process.env, ...env } }, (error, stdout, stderr) => {
+      if (!error) return resolve(String(stdout))
+      const said = String(stderr).split('\n').map(line => line.trim()).filter(Boolean).at(-1)
+      reject(new Error(said || error.message))
+    })
+  })
+}
+
+const localSystem = () => ({
+  platform: process.platform, home: homedir(), env: process.env, exists: existsSync, run,
+  read: file => readFileSync(file, 'utf8'),
+  write: (file, text) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text) },
+  spawn: (program, args) => spawn(program, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref(),
+})
+
+const search = system => [
+  ...(system.env.PATH || '').split(system.platform === 'win32' ? ';' : ':'),
+  '/opt/homebrew/bin', '/usr/local/bin', '/home/linuxbrew/.linuxbrew/bin', join(system.home, '.local', 'bin'),
+  join(system.home, '.orbstack', 'bin'), '/usr/bin', '/usr/sbin',
+].filter(Boolean)
+
+const command = (system, name) => search(system).map(folder => join(folder, name)).find(path => system.exists(path))
+
+function application(system, name) {
+  return [join('/Applications', name), join(system.home, 'Applications', name)].find(path => system.exists(path))
+}
+
+const desktopExe = system => join(system.env.ProgramFiles || 'C:\\Program Files', 'Docker', 'Docker', 'Docker Desktop.exe')
+
+// The kinds of Docker installed here, each with what starting it needs.
+function installed(system = localSystem()) {
+  const found = []
+  if (system.platform === 'darwin') {
+    const desktop = application(system, 'Docker.app')
+    if (desktop) found.push({ kind: 'docker-desktop', app: desktop })
+    const orbstack = application(system, 'OrbStack.app')
+    if (orbstack) found.push({ kind: 'orbstack', app: orbstack })
+  }
+  if (system.platform === 'linux' && system.exists('/opt/docker-desktop')) found.push({ kind: 'docker-desktop' })
+  if (system.platform === 'win32' && system.exists(desktopExe(system))) found.push({ kind: 'docker-desktop', app: desktopExe(system) })
+  const colima = system.platform !== 'win32' && command(system, 'colima')
+  if (colima) found.push({ kind: 'colima', command: colima, profile: 'default' })
+  if (system.platform === 'linux' && ['/usr/bin/dockerd', '/usr/sbin/dockerd', '/usr/local/bin/dockerd'].some(path => system.exists(path))) {
+    found.push({ kind: 'engine' })
+  }
+  return found.map(runtime => ({ ...runtime, name: names[runtime.kind] }))
+}
+
+// The installed kind that a Docker context belongs to.
+function fromContext(context, found, platform) {
+  const colima = /^colima(?:-([a-z0-9._-]+))?$/i.exec(context ?? '')
+  const of = kind => found.find(runtime => runtime.kind === kind)
+  if (colima) return of('colima') && { ...of('colima'), profile: colima[1] || 'default' }
+  if (context === 'desktop-linux') return of('docker-desktop')
+  if (context === 'orbstack') return of('orbstack')
+  if (context === 'default') return platform === 'linux' ? of('engine') ?? of('docker-desktop') : of('docker-desktop') ?? of('orbstack')
+  return undefined
+}
+
+// The Docker context that reaches a kind once it runs.
+function contextOf(runtime) {
+  if (runtime.kind === 'colima') return runtime.profile === 'default' ? 'colima' : 'colima-' + runtime.profile
+  return { 'docker-desktop': 'desktop-linux', orbstack: 'orbstack', engine: 'default' }[runtime.kind]
+}
+
+// The command that starts a kind, for now and for a login item.
+function startCommand(runtime, platform) {
+  if (runtime.kind === 'colima') return [runtime.command, 'start', ...(runtime.profile === 'default' ? [] : ['--profile', runtime.profile])]
+  if (platform === 'darwin') return ['/usr/bin/open', '-g', '-a', runtime.app]
+  if (runtime.kind === 'docker-desktop') return platform === 'win32' ? [runtime.app] : ['systemctl', '--user', 'start', 'docker-desktop']
+  return ['pkexec', 'systemctl', 'start', 'docker.service']
+}
+
+// Colima runs lima and docker, which a desktop app does not find on its own PATH.
+const colimaEnv = runtime => ({ PATH: [...new Set([dirname(runtime.command), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'])].join(':') })
+
+async function start(runtime, system = localSystem()) {
+  const [program, ...args] = startCommand(runtime, system.platform)
+  if (system.platform === 'win32') return void system.spawn(program, args)
+  await system.run(program, args, { timeout: 300_000, ...(runtime.kind === 'colima' && { env: colimaEnv(runtime) }) })
+}
+
+function json(system, file) {
+  try { return JSON.parse(system.read(file)) } catch { return undefined }
+}
+
+// Docker Desktop keeps "Start Docker Desktop when you sign in" in its settings file, under a name that changed in 4.36.
+function desktopSetting(system) {
+  const folder = {
+    darwin: join(system.home, 'Library', 'Group Containers', 'group.com.docker'),
+    win32: join(system.env.APPDATA || join(system.home, 'AppData', 'Roaming'), 'Docker'),
+    linux: join(system.home, '.docker', 'desktop'),
+  }[system.platform]
+  for (const [file, key] of [['settings-store.json', 'AutoStart'], ['settings.json', 'autoStart']]) {
+    const value = json(system, join(folder, file))?.[key]
+    if (typeof value === 'boolean') return value
+  }
+  return undefined
+}
+
+const launchAgent = system => join(system.home, 'Library', 'LaunchAgents', label + '.plist')
+const xdgAutostart = system => join(system.env.XDG_CONFIG_HOME || join(system.home, '.config'), 'autostart', label + '.desktop')
+
+async function quietly(promise) {
+  try { return (await promise).trim() } catch (error) { return String(error.message).trim() }
+}
+
+// Whether a kind starts when the owner signs in: 'on', 'off' when the owner turned it off in that Docker's own
+// settings, or 'unset'. A login item this app added counts as on.
+async function signInStart(runtime, system = localSystem()) {
+  if (system.platform === 'darwin' && system.exists(launchAgent(system))) return 'on'
+  if (system.platform === 'linux' && system.exists(xdgAutostart(system))) return 'on'
+  if (system.platform === 'win32' && /REG_SZ/.test(await quietly(system.run('reg', ['query', runKey, '/v', label])))) return 'on'
+  if (runtime.kind === 'docker-desktop') {
+    if (system.platform === 'linux' && await quietly(system.run('systemctl', ['--user', 'is-enabled', 'docker-desktop'])) === 'enabled') return 'on'
+    const setting = desktopSetting(system)
+    return setting === undefined ? 'unset' : setting ? 'on' : 'off'
+  }
+  if (runtime.kind === 'colima') {
+    const brew = system.platform === 'darwin'
+      ? join(system.home, 'Library', 'LaunchAgents', 'homebrew.mxcl.colima.plist')
+      : join(system.env.XDG_CONFIG_HOME || join(system.home, '.config'), 'systemd', 'user', 'homebrew.colima.service')
+    return system.exists(brew) ? 'on' : 'unset'
+  }
+  if (runtime.kind === 'orbstack') {
+    const orb = command(system, 'orbctl')
+    const value = orb && /app\.start_at_login:\s*(true|false)/.exec(await quietly(system.run(orb, ['config', 'show'])))?.[1]
+    return value ? (value === 'true' ? 'on' : 'off') : 'unset'
+  }
+  const state = await quietly(system.run('systemctl', ['is-enabled', 'docker.service']))
+  const socket = await quietly(system.run('systemctl', ['is-enabled', 'docker.socket']))
+  if (state === 'enabled' || socket === 'enabled') return 'on'
+  return state === 'masked' ? 'off' : 'unset'
+}
+
+const runKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+const escapeXml = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+function plist(runtime, system) {
+  const args = startCommand(runtime, system.platform).map(arg => `    <string>${escapeXml(arg)}</string>`).join('\n')
+  const env = runtime.kind === 'colima'
+    ? `  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>${escapeXml(colimaEnv(runtime).PATH)}</string>\n  </dict>\n` : ''
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${label}</string>
+  <key>ProgramArguments</key>
+  <array>
+${args}
+  </array>
+${env}  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+`
+}
+
+// The Exec line of a desktop entry quotes each argument.
+const desktopEntry = runtime => `[Desktop Entry]
+Type=Application
+Name=Start ${names[runtime.kind]} for OpenBorg
+Exec=${startCommand(runtime, 'linux').map(arg => '"' + arg.replace(/(["`$\\])/g, '\\$1') + '"').join(' ')}
+X-GNOME-Autostart-enabled=true
+NoDisplay=true
+`
+
+// Makes a kind start when the owner signs in. Docker Desktop on Linux and Docker Engine have their own switch, which
+// this turns on. Elsewhere the app adds a login item of its own that starts that Docker.
+async function startAtSignIn(runtime, system = localSystem()) {
+  if (system.platform === 'linux' && runtime.kind === 'docker-desktop') return void await system.run('systemctl', ['--user', 'enable', 'docker-desktop'])
+  if (runtime.kind === 'engine') return void await system.run('pkexec', ['systemctl', 'enable', 'docker.service'], { timeout: 300_000 })
+  if (system.platform === 'darwin') return system.write(launchAgent(system), plist(runtime, system))
+  if (system.platform === 'linux') return system.write(xdgAutostart(system), desktopEntry(runtime))
+  await system.run('reg', ['add', runKey, '/v', label, '/t', 'REG_SZ', '/d', '"' + runtime.app + '"', '/f'])
+}
+
+// Where the app adds its login item, to tell the owner where to remove it.
+function signInPlace(runtime, platform) {
+  if (runtime.kind === 'engine') return 'sudo systemctl disable docker.service turns it off.'
+  if (platform === 'linux' && runtime.kind === 'docker-desktop') return 'systemctl --user disable docker-desktop turns it off.'
+  if (platform === 'darwin') return 'System Settings → General → Login Items lists it as ' + label + '.'
+  if (platform === 'linux') return 'Your desktop’s startup applications list it.'
+  return 'Task Manager → Startup apps lists it.'
+}
+
+// The owner's choices, kept in the app's own folder: the Docker to start, and the kinds not to ask about again.
+function choices(file, system = localSystem()) {
+  const saved = json(system, file) ?? {}
+  const state = { runtime: typeof saved.runtime === 'string' ? saved.runtime : undefined, declined: Array.isArray(saved.declined) ? saved.declined.filter(kind => kind in names) : [] }
+  return {
+    get runtime() { return state.runtime },
+    get declined() { return [...state.declined] },
+    save(change) {
+      Object.assign(state, change)
+      system.write(file, JSON.stringify({ runtime: state.runtime, declined: state.declined }, null, 2) + '\n')
+    },
+  }
+}
+
+module.exports = { choices, contextOf, desktopSetting, fromContext, installed, label, names, signInPlace, signInStart, start, startAtSignIn, startCommand }

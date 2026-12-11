@@ -21,16 +21,40 @@ function dockerSaid(stderr) {
   return String(stderr).split('\n').map(line => line.trim()).filter(Boolean).at(-1)
 }
 
+// The Docker context the app uses once it has started a Docker itself. Until then, Docker's current context.
+let context
+function useContext(name) { context = name }
+
 function docker(args, timeout = 20_000) {
   const command = dockerCommand()
   if (!command) return Promise.reject(new Error('Docker was not found on this computer.'))
+  const env = context ? { ...process.env, DOCKER_CONTEXT: context } : undefined
   return new Promise((resolve, reject) => {
-    execFile(command, args, { timeout, windowsHide: true, maxBuffer: 8 << 20 }, (error, stdout, stderr) => {
+    execFile(command, args, { timeout, windowsHide: true, maxBuffer: 8 << 20, env }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout)
       const said = dockerSaid(stderr)
       reject(new Error(said ? 'Docker says: ' + said : 'Docker did not answer.'))
     })
   })
+}
+
+// Whether Docker answers on the context the app uses.
+async function dockerAnswers(run = docker) {
+  try {
+    return Boolean((await run(['info', '--format', '{{.ServerVersion}}'], 10_000)).trim())
+  } catch {
+    return false
+  }
+}
+
+// The name of the Docker context in use, and the names of all contexts, or nothing when Docker's command is missing.
+async function dockerContexts(run = docker) {
+  try {
+    const all = (await run(['context', 'ls', '--format', '{{.Name}}'])).split(/\s+/).filter(Boolean)
+    return { current: context ?? (await run(['context', 'show'])).trim(), all }
+  } catch {
+    return undefined
+  }
 }
 
 // The Compose project whose OpenBorg web service is published on this port of this computer, from `docker inspect`.
@@ -173,4 +197,4 @@ async function answering(origin, seconds = 90, request = fetch) {
   return 'Docker started OpenBorg, but it is not answering yet. Connect again in a moment.'
 }
 
-module.exports = { answering, applyEnv, changeEnv, dockerBridge, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }
+module.exports = { answering, applyEnv, changeEnv, dockerAnswers, dockerBridge, dockerContexts, useContext, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }
