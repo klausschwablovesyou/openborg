@@ -10,8 +10,9 @@ const { homedir } = require('node:os')
 const { dirname, join } = require('node:path')
 
 const names = { 'docker-desktop': 'Docker Desktop', colima: 'Colima', orbstack: 'OrbStack', engine: 'Docker Engine' }
-// The login item this app adds, where the Docker kind has no setting of its own the app can turn on.
-const label = 'org.openborg.docker'
+// The login item this app adds, where the Docker kind has no setting of its own the app can turn on. Its name says
+// which kind it starts, so that a yes for one Docker never reads as a yes for another.
+const label = runtime => 'org.openborg.docker.' + runtime.kind
 
 function run(command, args, { timeout = 20_000, env } = {}) {
   return new Promise((resolve, reject) => {
@@ -115,8 +116,8 @@ function desktopSetting(system) {
   return undefined
 }
 
-const launchAgent = system => join(system.home, 'Library', 'LaunchAgents', label + '.plist')
-const xdgAutostart = system => join(system.env.XDG_CONFIG_HOME || join(system.home, '.config'), 'autostart', label + '.desktop')
+const launchAgent = (system, runtime) => join(system.home, 'Library', 'LaunchAgents', label(runtime) + '.plist')
+const xdgAutostart = (system, runtime) => join(system.env.XDG_CONFIG_HOME || join(system.home, '.config'), 'autostart', label(runtime) + '.desktop')
 
 async function quietly(promise) {
   try { return (await promise).trim() } catch (error) { return String(error.message).trim() }
@@ -125,9 +126,9 @@ async function quietly(promise) {
 // Whether a kind starts when the owner signs in: 'on', 'off' when the owner turned it off in that Docker's own
 // settings, or 'unset'. A login item this app added counts as on.
 async function signInStart(runtime, system = localSystem()) {
-  if (system.platform === 'darwin' && system.exists(launchAgent(system))) return 'on'
-  if (system.platform === 'linux' && system.exists(xdgAutostart(system))) return 'on'
-  if (system.platform === 'win32' && /REG_SZ/.test(await quietly(system.run('reg', ['query', runKey, '/v', label])))) return 'on'
+  if (system.platform === 'darwin' && system.exists(launchAgent(system, runtime))) return 'on'
+  if (system.platform === 'linux' && system.exists(xdgAutostart(system, runtime))) return 'on'
+  if (system.platform === 'win32' && /REG_SZ/.test(await quietly(system.run('reg', ['query', runKey, '/v', label(runtime)])))) return 'on'
   if (runtime.kind === 'docker-desktop') {
     if (system.platform === 'linux' && await quietly(system.run('systemctl', ['--user', 'is-enabled', 'docker-desktop'])) === 'enabled') return 'on'
     const setting = desktopSetting(system)
@@ -162,7 +163,7 @@ function plist(runtime, system) {
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>${label}</string>
+  <string>${label(runtime)}</string>
   <key>ProgramArguments</key>
   <array>
 ${args}
@@ -188,16 +189,16 @@ NoDisplay=true
 async function startAtSignIn(runtime, system = localSystem()) {
   if (system.platform === 'linux' && runtime.kind === 'docker-desktop') return void await system.run('systemctl', ['--user', 'enable', 'docker-desktop'])
   if (runtime.kind === 'engine') return void await system.run('pkexec', ['systemctl', 'enable', 'docker.service'], { timeout: 300_000 })
-  if (system.platform === 'darwin') return system.write(launchAgent(system), plist(runtime, system))
-  if (system.platform === 'linux') return system.write(xdgAutostart(system), desktopEntry(runtime))
-  await system.run('reg', ['add', runKey, '/v', label, '/t', 'REG_SZ', '/d', '"' + runtime.app + '"', '/f'])
+  if (system.platform === 'darwin') return system.write(launchAgent(system, runtime), plist(runtime, system))
+  if (system.platform === 'linux') return system.write(xdgAutostart(system, runtime), desktopEntry(runtime))
+  await system.run('reg', ['add', runKey, '/v', label(runtime), '/t', 'REG_SZ', '/d', '"' + runtime.app + '"', '/f'])
 }
 
 // Where the app adds its login item, to tell the owner where to remove it.
 function signInPlace(runtime, platform) {
   if (runtime.kind === 'engine') return 'sudo systemctl disable docker.service turns it off.'
   if (platform === 'linux' && runtime.kind === 'docker-desktop') return 'systemctl --user disable docker-desktop turns it off.'
-  if (platform === 'darwin') return 'System Settings → General → Login Items lists it as ' + label + '.'
+  if (platform === 'darwin') return 'System Settings → General → Login Items lists it as ' + label(runtime) + '.'
   if (platform === 'linux') return 'Your desktop’s startup applications list it.'
   return 'Task Manager → Startup apps lists it.'
 }

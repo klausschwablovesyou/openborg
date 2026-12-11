@@ -103,24 +103,29 @@ test('desktop reads whether Colima, OrbStack and Docker Engine start at sign-in'
 test('desktop adds a login item that starts the chosen Docker, and then reads it as on', async () => {
   const mac = computer('darwin')
   await startAtSignIn(colima, mac)
-  const agent = mac.written['/home/owner/Library/LaunchAgents/org.openborg.docker.plist']
+  const agent = mac.written['/home/owner/Library/LaunchAgents/org.openborg.docker.colima.plist']
   assert.match(agent, /<string>\/opt\/homebrew\/bin\/colima<\/string>\s*<string>start<\/string>/)
   assert.match(agent, /<key>RunAtLoad<\/key>\s*<true\/>/)
   assert.doesNotMatch(agent, /KeepAlive/)
   assert.equal(await signInStart(colima, mac), 'on')
+  // A yes for Colima is not a yes for another Docker: that one is still asked about.
+  assert.equal(await signInStart(desktop, mac), 'unset')
   // The login item is the owner's yes, even where Docker Desktop's own setting says no.
+  await startAtSignIn(desktop, mac)
+  mac.written['/home/owner/Library/Group Containers/group.com.docker/settings-store.json'] = '{"AutoStart":false}'
   assert.equal(await signInStart(desktop, mac), 'on')
+  assert.match(mac.written['/home/owner/Library/LaunchAgents/org.openborg.docker.docker-desktop.plist'], /<string>org\.openborg\.docker\.docker-desktop<\/string>/)
 
   const linux = computer('linux')
   await startAtSignIn({ ...colima, command: '/home/owner/.local/bin/colima' }, linux)
-  assert.match(linux.written['/home/owner/.config/autostart/org.openborg.docker.desktop'], /^Exec="\/home\/owner\/.local\/bin\/colima" "start"$/m)
+  assert.match(linux.written['/home/owner/.config/autostart/org.openborg.docker.colima.desktop'], /^Exec="\/home\/owner\/.local\/bin\/colima" "start"$/m)
   await startAtSignIn({ kind: 'docker-desktop' }, linux)
   await startAtSignIn({ kind: 'engine' }, linux)
   assert.deepEqual(linux.ran.map(call => call.line), ['systemctl --user enable docker-desktop', 'pkexec systemctl enable docker.service'])
 
   const windows = computer('win32')
   await startAtSignIn({ kind: 'docker-desktop', app: 'C:\\Docker\\Docker Desktop.exe' }, windows)
-  assert.equal(windows.ran[0].line, 'reg add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run /v org.openborg.docker /t REG_SZ /d "C:\\Docker\\Docker Desktop.exe" /f')
+  assert.equal(windows.ran[0].line, 'reg add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run /v org.openborg.docker.docker-desktop /t REG_SZ /d "C:\\Docker\\Docker Desktop.exe" /f')
 })
 
 test('desktop remembers the Docker to start and the Docker not to ask about again', () => {
