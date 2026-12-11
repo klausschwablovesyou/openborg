@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -18,7 +18,7 @@ const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
 const composeFiles = process.env.COMPOSE_FILE ? [] : ['-f', 'docker-compose.yml', '-f', 'tests/compose.yml']
 
 // Starts the desktop app with its own profile.
-async function openLauncher(t) {
+async function openLauncher(t, env = {}) {
   const profile = await mkdtemp(join(tmpdir(), 'openborg-desktop-'))
   let electron
   t.after(async () => {
@@ -30,16 +30,22 @@ async function openLauncher(t) {
     executablePath: installer || requireDesktop('electron'),
     args: [...(installer ? [] : [fileURLToPath(desktop)]), '--user-data-dir=' + profile],
     // A Linux autostart entry goes to this profile, not the computer's own.
-    env: { ...process.env, XDG_CONFIG_HOME: profile },
+    env: { ...process.env, XDG_CONFIG_HOME: profile, ...env },
     chromiumSandbox: true,
   })
   return { electron, launcher: await electron.firstWindow(), profile }
 }
 
+// The server form is under Connect to another server…, unless the app connected to a server before.
+async function fillServer(launcher, address) {
+  if (!await launcher.getByLabel('Server address').isVisible()) await launcher.getByText('Connect to another server…', { exact: true }).click()
+  await launcher.getByLabel('Server address').fill(address)
+}
+
 // Starts the desktop app, connects to the server, and signs in.
 async function openWorkspace(t, { withEnvPassword = false } = {}) {
   const { electron, launcher } = await openLauncher(t)
-  await launcher.getByLabel('Server address').fill(origin)
+  await fillServer(launcher, origin)
   const opening = electron.waitForEvent('window')
   await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
   const page = await opening
@@ -55,6 +61,95 @@ async function openWorkspace(t, { withEnvPassword = false } = {}) {
   await page.getByLabel('Owner password').waitFor({ state: 'hidden' })
   return { electron, page }
 }
+
+test('the launcher names itself and says when Docker cannot run OpenBorg on this computer', async t => {
+  // A Docker whose engine does not answer, as when Docker Desktop or OrbStack is not running.
+  const { electron, launcher } = await openLauncher(t, { DOCKER_HOST: 'unix:///nonexistent/openborg-test-docker.sock', OPENBORG_DESKTOP_KEY_PORT: '4071' })
+  assert.equal(await launcher.title(), 'OpenBorg Launcher')
+  await launcher.getByRole('heading', { name: 'OpenBorg Launcher', exact: true }).waitFor()
+  const note = launcher.locator('#docker')
+  await note.getByText('Docker is not running. Start Docker Desktop or OrbStack, then connect.', { exact: true }).waitFor().catch(async error => {
+    // What the launcher was told, for a failure on a computer where Docker answers differently.
+    const said = await electron.evaluate(() => process.getBuiltinModule('node:child_process').execFileSync('sh', ['-c', 'echo "DOCKER_HOST=$DOCKER_HOST PATH=$PATH"; docker info --format "{{.ServerVersion}}" 2>&1; echo "exit=$?"'], { encoding: 'utf8' }))
+    throw new Error(error.message + '\nDocker said: ' + said + '\nThe launcher was told: ' + JSON.stringify(await launcher.evaluate(() => window.openborgLauncher.own())))
+  })
+  assert.equal(await launcher.getByRole('button', { name: 'Start OpenBorg', exact: true }).isDisabled(), true)
+  // Connecting to this computer says the same, instead of Docker's own words.
+  await fillServer(launcher, 'http://localhost:4999')
+  await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
+  await launcher.locator('#status').getByText(/Docker is not running\. Start Docker Desktop or OrbStack, then connect\.$/).waitFor({ timeout: 60_000 })
+})
+
+test('the launcher says nothing about Docker when it runs, and asks for a model key before it starts OpenBorg', async t => {
+  const { launcher } = await openLauncher(t, { OPENBORG_DESKTOP_KEY_PORT: '4071' })
+  await launcher.getByRole('heading', { name: 'OpenBorg Launcher', exact: true }).waitFor()
+  await launcher.getByText('Add a model key in the Key vault to start.', { exact: true }).waitFor()
+  assert.equal(await launcher.locator('#docker').isVisible(), false)
+  assert.equal(await launcher.getByRole('button', { name: 'Start OpenBorg', exact: true }).isDisabled(), true)
+  // The address form waits under its link.
+  assert.equal(await launcher.getByLabel('Server address').isVisible(), false)
+})
+
+test('Start OpenBorg makes an OpenBorg on this computer, without a .env file or password, and opens it again next time', {
+  timeout: 1_500_000, skip: !process.env.OPENBORG_TEST_DESKTOP_START && 'Set OPENBORG_TEST_DESKTOP_START=1 where the images of this version are in local Docker',
+}, async t => {
+  const project = 'openborg-desktop-test-' + Date.now()
+  const profile = await mkdtemp(join(tmpdir(), 'openborg-desktop-'))
+  const installer = process.env.OPENBORG_TEST_DESKTOP_PATH
+  // The app's own key port may be held by an OpenBorg desktop app on this computer, so the test uses another.
+  const env = { ...process.env, XDG_CONFIG_HOME: profile, OPENBORG_DESKTOP_PROJECT: project, OPENBORG_DESKTOP_KEY_PORT: '4071' }
+  const launch = () => _electron.launch({
+    executablePath: installer || requireDesktop('electron'),
+    args: [...(installer ? [] : [fileURLToPath(desktop)]), '--user-data-dir=' + profile], env, chromiumSandbox: true,
+  })
+  let electron
+  t.after(async () => {
+    await electron?.close()
+    execFileSync('docker', ['compose', '-p', project, 'down', '-v', '--remove-orphans'], { stdio: 'ignore', timeout: 300_000 })
+    await rm(profile, { recursive: true, force: true })
+  })
+  electron = await launch()
+  // Linux without a keyring asks before it keeps keys unencrypted; the owner agrees.
+  await electron.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }) })
+  const launcher = await electron.firstWindow()
+  const start = launcher.getByRole('button', { name: 'Start OpenBorg', exact: true })
+  await launcher.getByText('Add a model key in the Key vault to start.', { exact: true }).waitFor()
+
+  // The Key vault opens from the launcher, and a key there lets OpenBorg start.
+  const vaultOpening = electron.waitForEvent('window')
+  await launcher.getByRole('button', { name: 'Key vault', exact: true }).click()
+  const vault = await vaultOpening
+  assert.equal(await vault.title(), 'Key vault')
+  await vault.getByLabel('Provider', { exact: true }).selectOption('anthropic')
+  await vault.getByLabel('Name', { exact: true }).fill('Team key')
+  await vault.getByLabel('Key', { exact: true }).fill('sk-ant-desktop-start-' + Date.now())
+  await vault.getByRole('button', { name: 'Add key', exact: true }).click()
+  await vault.getByText('Team key', { exact: false }).first().waitFor()
+  await vault.close()
+  await launcher.waitForFunction(() => !document.querySelector('#start').disabled)
+
+  // Nobody types an address or a password: the workspace opens signed in.
+  const workspace = timeout => waitFor(() => electron.windows().find(window => window.url().startsWith('http')), 'the workspace window', timeout)
+  await start.click()
+  let page = await workspace(1_200_000)
+  await page.getByRole('heading', { name: 'Create your first agent' }).waitFor({ timeout: 120_000 })
+  assert.equal(await page.getByLabel('Owner password').count(), 0)
+  const origin = new URL(page.url()).origin
+  assert.notEqual(origin, 'http://localhost:4080')
+  // The app keeps its keys, and its folder holds only the Compose files.
+  assert.deepEqual(await page.evaluate(async () => (await fetch('/api/managed')).json()), { sharedKeys: true, keyManager: 'desktop' })
+  const folder = join(profile, 'openborg')
+  assert.deepEqual((await readdir(folder)).sort(), ['compose.images.yml', 'docker-compose.yml'])
+  const running = execFileSync('docker', ['compose', '-p', project, 'ps', '--format', '{{.Service}}'], { encoding: 'utf8' }).split(/\s+/).filter(Boolean).sort()
+  assert.deepEqual(running, ['api', 'db', 'dispatcher', 'egress', 'runtime'])
+
+  // Opening the app again opens the same OpenBorg again, signed in.
+  await electron.close()
+  electron = await launch()
+  page = await workspace(300_000)
+  await page.getByRole('heading', { name: 'Create your first agent' }).waitFor({ timeout: 120_000 })
+  assert.equal(new URL(page.url()).origin, origin)
+})
 
 test('the desktop client opens links to other sites in the system browser', { timeout: 60_000 }, async t => {
   const { electron, page } = await openWorkspace(t)
@@ -244,7 +339,7 @@ test('the desktop app keeps the model keys of the local OpenBorg, and agents use
   assert.deepEqual(listed.map(key => [key.name, key.provider, key.selected]), [['Team key', 'anthropic', false]])
   assert.ok(!JSON.stringify(listed).includes(secret), 'OpenBorg never holds the key')
   // The owner chooses the key for the agent in its model settings, in the workspace of the same app.
-  await launcher.getByLabel('Server address').fill(origin)
+  await fillServer(launcher, origin)
   const workspace = electron.waitForEvent('window')
   await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
   const page = await workspace
@@ -309,7 +404,7 @@ test('the desktop app keeps the model keys of the local OpenBorg, and agents use
     const found = (runs.runs ?? runs).find(item => item.id === limited.id)
     return found?.status === 'failed' && found
   }, 'the run over the daily limit', 120_000)
-  assert.equal(stopped.error, 'This Anthropic key reached its daily request limit. Raise it in the OpenBorg desktop app: OpenBorg → Model keys.')
+  assert.equal(stopped.error, 'This Anthropic key reached its daily request limit. Raise it in the OpenBorg desktop app: OpenBorg → Key vault.')
   await usage.getByRole('row').filter({ hasText: 'Daily limit reached' }).first().waitFor({ timeout: 10_000 })
 
   // An OpenAI-compatible key carries its endpoint: here a model fixture on this computer, which only the app reaches.

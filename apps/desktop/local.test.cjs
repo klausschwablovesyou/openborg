@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
 const { join } = require('node:path')
-const { answering, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal } = require('./local.cjs')
+const { answering, composeFiles, dockerState, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal } = require('./local.cjs')
 
 const container = (project, port, service = 'api') => ({
   Config: { Labels: { 'com.docker.compose.project': project, 'com.docker.compose.service': service } },
@@ -71,8 +71,26 @@ test('desktop says why it could not start a local installation', async () => {
   assert.match(none, /^Docker has no OpenBorg installed on port 4080\. /)
   const other = await startLocal('4100', async args => args[0] === 'ps' ? 'aaa\n' : args[0] === 'inspect' ? JSON.stringify(installed) : assert.fail('Nothing to start'))
   assert.match(other, /^Docker has no OpenBorg installed on port 4100\. /)
-  const stopped = await startLocal('4080', async () => { throw new Error('Docker says: Cannot connect to the Docker daemon.') })
-  assert.equal(stopped, 'Docker says: Cannot connect to the Docker daemon.')
+  // With Docker stopped or missing, the owner learns what to start or install, not Docker's own words.
+  const stopped = await startLocal('4080', async () => { throw new Error('Docker says: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?') })
+  assert.equal(stopped, 'Docker is not running. Start Docker Desktop or OrbStack, then connect.')
+  const windows = await startLocal('4080', async () => { throw new Error('Docker says: error during connect: Get "http://%2F%2F.%2Fpipe%2FdockerDesktopLinuxEngine/v1.47/containers/json": open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.') })
+  assert.equal(windows, 'Docker is not running. Start Docker Desktop or OrbStack, then connect.')
+  const newer = await startLocal('4080', async () => { throw new Error('Docker says: failed to connect to the docker API at unix:///Users/owner/.orbstack/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /Users/owner/.orbstack/run/docker.sock: connect: no such file or directory') })
+  assert.equal(newer, 'Docker is not running. Start Docker Desktop or OrbStack, then connect.')
+  const missing = await startLocal('4080', async () => { throw new Error('Docker was not found on this computer.') })
+  assert.equal(missing, 'Docker is not installed on this computer. To run OpenBorg here, install Docker Desktop or OrbStack.')
+  const refused = await startLocal('4080', async () => { throw new Error('Docker says: permission denied') })
+  assert.equal(refused, 'Docker says: permission denied', 'Other errors keep Docker\u2019s words')
+})
+
+test('desktop tells whether Docker is running, stopped or missing', async () => {
+  assert.equal(await dockerState(async args => { assert.deepEqual(args.slice(0, 1), ['info']); return '29.1.0\n' }), 'running')
+  assert.equal(await dockerState(async () => { throw new Error('Docker says: Cannot connect to the Docker daemon at unix:///nope.sock. Is the docker daemon running?') }), 'stopped')
+  assert.equal(await dockerState(async () => { throw new Error('Docker was not found on this computer.') }), 'missing')
+  assert.equal(await dockerState(async () => { throw new Error('Docker did not answer.') }), 'stopped', 'A Docker that does not answer in time is not ready')
+  // As on GitHub's Ubuntu runners: the CLI succeeds with no version when its engine is unreachable.
+  assert.equal(await dockerState(async () => '\n'), 'stopped')
 })
 
 test('desktop shows the error Docker gave, not its progress', () => {
@@ -156,4 +174,53 @@ test('desktop finds the Docker bridge address that host-gateway names', async ()
   assert.equal(await dockerBridge(async () => '0.0.0.0'), undefined, 'Never every interface')
   assert.equal(await dockerBridge(async () => '0.0.0.0; rm -rf /'), undefined)
   assert.equal(await dockerBridge(async () => { throw new Error('Docker did not answer.') }), undefined)
+})
+
+test('desktop makes its own OpenBorg with fresh secrets, and starts it from its Compose files without a .env file', async () => {
+  const { freePort, newOwn, ownEnv, startOwn } = require('./local.cjs')
+  const { mkdtempSync, readdirSync, readFileSync: read } = require('node:fs')
+  const { tmpdir } = require('node:os')
+  const one = newOwn(4090)
+  const two = newOwn(4091)
+  assert.equal(one.project, 'openborg-desktop')
+  assert.equal(one.port, '4090')
+  for (const name of ['OPENBORG_PASSWORD', 'RUNTIME_OWNER_TOKEN', 'RUNTIME_RUN_TOKEN', 'OPENBORG_VAULT_KEY', 'POSTGRES_PASSWORD']) {
+    assert.match(one.secrets[name], /^[0-9a-f]{36,64}$/)
+    assert.notEqual(one.secrets[name], two.secrets[name])
+  }
+  assert.notEqual(one.secrets.RUNTIME_OWNER_TOKEN, one.secrets.RUNTIME_RUN_TOKEN)
+
+  const env = ownEnv(one, { version: '1.31.0', manager: { OPENBORG_KEY_MANAGER: 'desktop' } })
+  assert.equal(env.OPENBORG_PASSWORD, one.secrets.OPENBORG_PASSWORD)
+  assert.equal(env.OPENBORG_KEY_MANAGER, 'desktop')
+  assert.equal(env.OPENBORG_VERSION, '1.31.0')
+  assert.equal(env.OPENBORG_ORIGIN, 'http://localhost:4090')
+  assert.equal(env.OPENBORG_EGRESS_CONTAINER, 'openborg-desktop-egress')
+  assert.equal(env.OPENBORG_COMPUTERS_ON, '1')
+  // Keys from the shell the app was started in do not reach it: the app's keys are the only ones.
+  assert.equal(env.ANTHROPIC_API_KEY, '')
+
+  const folder = mkdtempSync(require('node:path').join(tmpdir(), 'openborg-own-'))
+  const calls = []
+  const files = { 'docker-compose.yml': 'services: {}\n', 'compose.images.yml': 'services: {}\n' }
+  assert.equal(await startOwn(one, { folder, files, env }, async (args, timeout, given) => { calls.push({ args, given }) }), undefined)
+  assert.deepEqual(readdirSync(folder).sort(), ['compose.images.yml', 'docker-compose.yml'])
+  assert.equal(read(require('node:path').join(folder, 'docker-compose.yml'), 'utf8'), 'services: {}\n')
+  assert.deepEqual(calls[0].args.slice(0, 5), ['compose', '-p', 'openborg-desktop', '--project-directory', folder])
+  assert.deepEqual(calls[0].args.slice(-4), ['up', '-d', '--no-build', '--wait'])
+  assert.equal(calls[0].given, env)
+  // Docker stopped says what to do; another failure keeps Docker's words.
+  assert.equal(await startOwn(one, { folder, files, env }, async () => { throw new Error('Docker says: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?') }),
+    'Docker is not running. Start Docker Desktop or OrbStack, then connect.')
+  assert.equal(await startOwn(one, { folder, files, env }, async () => { throw new Error('Docker says: pull access denied') }), 'Docker says: pull access denied')
+
+  // A port in use is passed over.
+  const server = require('node:net').createServer()
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const taken = server.address().port
+  try {
+    assert.equal(await freePort(taken), taken + 1)
+  } finally {
+    server.close()
+  }
 })
