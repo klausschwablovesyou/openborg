@@ -5,17 +5,26 @@ const { randomBytes } = require('node:crypto')
 const { createServer } = require('node:net')
 const { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
-const { delimiter, dirname, isAbsolute, join } = require('node:path')
+const { delimiter, dirname, isAbsolute, join, posix, win32 } = require('node:path')
 
-// A desktop app does not get the shell's PATH, so also look where Docker installs its command.
-const dockerFolders = env => [
-  ...(env.PATH || '').split(delimiter),
-  '/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', join(homedir(), '.docker', 'bin'), join(homedir(), '.orbstack', 'bin'),
-  'C:\\Program Files\\Docker\\Docker\\resources\\bin',
-].filter(Boolean)
+// A desktop app does not get the shell's PATH, so also look where Docker and the programs that run it install their
+// commands. The folders are written the way the platform given writes them, so that tests can describe any computer.
+function dockerFolders(env, platform = process.platform, home = homedir()) {
+  const path = platform === 'win32' ? win32 : posix
+  return [
+    ...(env.PATH || '').split(path.delimiter),
+    '/usr/local/bin', '/opt/homebrew/bin', '/home/linuxbrew/.linuxbrew/bin', '/usr/bin', '/usr/sbin',
+    path.join(home, '.docker', 'bin'), path.join(home, '.orbstack', 'bin'), path.join(home, '.local', 'bin'),
+    'C:\\Program Files\\Docker\\Docker\\resources\\bin',
+  ].filter(Boolean)
+}
+// The first of these folders that holds the command, as the platform given names it.
+function findCommand(name, { env = process.env, platform = process.platform, home = homedir(), exists = existsSync } = {}) {
+  const path = platform === 'win32' ? win32 : posix
+  return dockerFolders(env, platform, home).map(folder => path.join(folder, name)).find(file => exists(file))
+}
 function dockerCommand(env = process.env, platform = process.platform, exists = existsSync) {
-  const name = platform === 'win32' ? 'docker.exe' : 'docker'
-  return dockerFolders(env).map(folder => join(folder, name)).find(path => exists(path))
+  return findCommand(platform === 'win32' ? 'docker.exe' : 'docker', { env, platform, exists })
 }
 
 // The PATH Docker runs with. Docker runs helpers by name from it, such as docker-credential-osxkeychain when it pulls
@@ -273,4 +282,4 @@ async function startOwn(own, { folder, files, env }, run = docker) {
   }
 }
 
-module.exports = { dockerContexts, dockerPath, useContext, freePort, newOwn, ownCompose, ownEnv, startOwn, dockerAdvice, dockerState, answering, applyEnv, changeEnv, dockerBridge, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }
+module.exports = { dockerContexts, dockerFolders, dockerPath, findCommand, useContext, freePort, newOwn, ownCompose, ownEnv, startOwn, dockerAdvice, dockerState, answering, applyEnv, changeEnv, dockerBridge, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }

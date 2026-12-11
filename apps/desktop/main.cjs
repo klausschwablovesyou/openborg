@@ -372,14 +372,15 @@ function startableDocker() {
 // When Docker does not answer, starts the Docker installed here, and asks which one when there are several. Resolves to
 // a sentence saying why it could not, or to nothing when Docker answers or the app knows no Docker to start.
 async function ensureDocker(show) {
-  const startable = startableDocker()
-  const contexts = startable && await dockerContexts()
-  const current = startable && dockers.fromContext(contexts?.current, startable.found, process.platform)
+  // A running Docker needs nothing. Its kind comes from its context when the app offers to start it at sign-in.
   if (await dockerState() === 'running') {
-    localDocker = current
+    localDocker = undefined
     return undefined
   }
+  const startable = startableDocker()
   if (!startable) return undefined
+  const contexts = await dockerContexts()
+  const current = dockers.fromContext(contexts?.current, startable.found, process.platform)
   const { found } = startable
   let chosen = startable.chosen
   if (!chosen) {
@@ -406,7 +407,9 @@ async function ensureDocker(show) {
   }
   const name = dockers.contextOf(chosen)
   if (contexts?.all.includes(name) && contexts.current !== name) useContext(name)
-  for (let second = 0; second < 180; second += 2) {
+  // Three minutes, by the clock: a Docker that does not answer yet takes up to 8 s per check.
+  const deadline = Date.now() + 180_000
+  while (Date.now() < deadline) {
     if (await dockerState() === 'running') {
       localDocker = chosen
       return undefined

@@ -8,6 +8,8 @@ const { execFile, spawn } = require('node:child_process')
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
 const { dirname, posix, win32 } = require('node:path')
+const { dockerSaid, findCommand } = require('./local.cjs')
+const { autostartEntry, autostartFile } = require('./login.cjs')
 
 // Paths as the computer described writes them, which the tests describe for every platform on any of them.
 const paths = system => system.platform === 'win32' ? win32 : posix
@@ -21,7 +23,7 @@ function run(command, args, { timeout = 20_000, env } = {}) {
   return new Promise((resolve, reject) => {
     execFile(command, args, { timeout, windowsHide: true, maxBuffer: 8 << 20, env: env && { ...process.env, ...env } }, (error, stdout, stderr) => {
       if (!error) return resolve(String(stdout))
-      const said = String(stderr).split('\n').map(line => line.trim()).filter(Boolean).at(-1)
+      const said = dockerSaid(stderr)
       reject(new Error(said || error.message))
     })
   })
@@ -34,13 +36,8 @@ const localSystem = () => ({
   spawn: (program, args) => spawn(program, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref(),
 })
 
-const search = system => [
-  ...(system.env.PATH || '').split(system.platform === 'win32' ? ';' : ':'),
-  '/opt/homebrew/bin', '/usr/local/bin', '/home/linuxbrew/.linuxbrew/bin', paths(system).join(system.home, '.local', 'bin'),
-  paths(system).join(system.home, '.orbstack', 'bin'), '/usr/bin', '/usr/sbin',
-].filter(Boolean)
-
-const command = (system, name) => search(system).map(folder => paths(system).join(folder, name)).find(path => system.exists(path))
+// A command in the folders where the app looks for Docker's own.
+const command = (system, name) => findCommand(name, { env: system.env, platform: system.platform, home: system.home, exists: system.exists })
 
 function application(system, name) {
   return [paths(system).join('/Applications', name), paths(system).join(system.home, 'Applications', name)].find(path => system.exists(path))
@@ -120,7 +117,7 @@ function desktopSetting(system) {
 }
 
 const launchAgent = (system, runtime) => paths(system).join(system.home, 'Library', 'LaunchAgents', label(runtime) + '.plist')
-const xdgAutostart = (system, runtime) => paths(system).join(system.env.XDG_CONFIG_HOME || paths(system).join(system.home, '.config'), 'autostart', label(runtime) + '.desktop')
+const xdgAutostart = (system, runtime) => autostartFile(label(runtime), system.env, system.home)
 
 async function quietly(promise) {
   try { return (await promise).trim() } catch (error) { return String(error.message).trim() }
@@ -178,22 +175,13 @@ ${env}  <key>RunAtLoad</key>
 `
 }
 
-// The Exec line of a desktop entry quotes each argument.
-const desktopEntry = runtime => `[Desktop Entry]
-Type=Application
-Name=Start ${names[runtime.kind]} for OpenBorg
-Exec=${startCommand(runtime, 'linux').map(arg => '"' + arg.replace(/(["`$\\])/g, '\\$1') + '"').join(' ')}
-X-GNOME-Autostart-enabled=true
-NoDisplay=true
-`
-
 // Makes a kind start when the owner signs in. Docker Desktop on Linux and Docker Engine have their own switch, which
 // this turns on. Elsewhere the app adds a login item of its own that starts that Docker.
 async function startAtSignIn(runtime, system = localSystem()) {
   if (system.platform === 'linux' && runtime.kind === 'docker-desktop') return void await system.run('systemctl', ['--user', 'enable', 'docker-desktop'])
   if (runtime.kind === 'engine') return void await system.run('pkexec', ['systemctl', 'enable', 'docker.service'], { timeout: 300_000 })
   if (system.platform === 'darwin') return system.write(launchAgent(system, runtime), plist(runtime, system))
-  if (system.platform === 'linux') return system.write(xdgAutostart(system, runtime), desktopEntry(runtime))
+  if (system.platform === 'linux') return system.write(xdgAutostart(system, runtime), autostartEntry({ name: 'Start ' + names[runtime.kind] + ' for OpenBorg', command: startCommand(runtime, 'linux') }))
   await system.run('reg', ['add', runKey, '/v', label(runtime), '/t', 'REG_SZ', '/d', '"' + runtime.app + '"', '/f'])
 }
 
