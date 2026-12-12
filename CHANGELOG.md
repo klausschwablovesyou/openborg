@@ -6,7 +6,7 @@ Every version of OpenBorg, newest first, with the day it reached `main`. A versi
 
 2026-12-11
 
-- Fix **Restart Now** in the desktop app doing nothing when macOS refused to install a downloaded update. The app now says it could not update and stays on its version. A copy built on this computer, without the Developer ID signature of the releases, is told to install the release once from the releases page, after which updates install from inside the app.
+- Fix **Restart Now** in the desktop app doing nothing when macOS refused to install a downloaded update. The app now says it could not update, with macOS's reason, and stays on its version. When macOS rejects the update's signature or contents, it explains that a copy built on this computer, rather than installed from an official release, or a damaged download causes this, and that installing the release once from the releases page lets later updates install from inside the app.
 - Fix `bin/openborg restore` stopping with `volumes[*]: unbound variable` under the Bash 3.2 that macOS ships.
 
 ## 1.31.2
