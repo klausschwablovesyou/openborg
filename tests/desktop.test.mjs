@@ -272,8 +272,9 @@ test('the desktop client starts a stopped local OpenBorg when it connects', {
 test('the launcher starts the Docker the owner chooses, then the stopped local OpenBorg, and offers to start that Docker at sign-in', {
   timeout: 120_000, skip: process.platform === 'win32' && 'The stand-in Docker and Colima are shell scripts',
 }, async t => {
-  // A stand-in docker command whose engine answers once the stand-in colima has started it. It records each call with
-  // the context it ran in, and knows one stopped OpenBorg, published on `port`.
+  // A stand-in docker command whose engine answers once the stand-in colima has started it, and only through the colima
+  // context, which Colima creates on its first start, as it does for real. It records each call with the context it
+  // ran in, and knows one stopped OpenBorg, published on `port`.
   const bin = await mkdtemp(join(tmpdir(), 'openborg-docker-start-'))
   const port = await new Promise(resolve => { const probe = createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)) }) })
   const server = createServer((request, response) => response.end(request.url === '/health' ? 'ok' : '<!doctype html><title>OpenBorg</title><h1>Stand-in OpenBorg</h1>'))
@@ -286,9 +287,9 @@ test('the launcher starts the Docker the owner chooses, then the stopped local O
 here=$(dirname "$0")
 echo "\${DOCKER_CONTEXT:-current} $*" >> "$here/docker-calls"
 case "$1" in
-  info) [ -e "$here/up" ] && echo 27.0.0 && exit 0
+  info) [ -e "$here/up" ] && [ "$DOCKER_CONTEXT" = colima ] && echo 27.0.0 && exit 0
     echo 'Cannot connect to the Docker daemon at unix:///nonexistent/docker.sock. Is the docker daemon running?' >&2; exit 1 ;;
-  context) if [ "$2" = ls ]; then printf 'default\\ncolima\\n'; else echo default; fi ;;
+  context) if [ "$2" = ls ]; then echo default; if [ -e "$here/up" ]; then echo colima; fi; else echo default; fi ;;
   ps) if [ "$2" = -aq ]; then echo stand-in-api; else printf 'api\\t\\ndb\\t\\n'; fi ;;
   inspect) echo '${container}' ;;
   compose) touch "$here/compose-started" ;;

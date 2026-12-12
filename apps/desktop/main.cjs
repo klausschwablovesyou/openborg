@@ -365,7 +365,7 @@ let localDocker
 function startableDocker() {
   if (process.env.DOCKER_HOST) return undefined
   const found = dockers.installed()
-  const chosen = found.find(docker => docker.kind === ownerChoices().runtime) ?? (found.length === 1 ? found[0] : undefined)
+  const chosen = dockers.remembered(found, ownerChoices().runtime)
   return found.length ? { found, chosen, name: chosen?.name ?? found.map(docker => docker.name).join(' or ') } : undefined
 }
 
@@ -399,24 +399,12 @@ async function ensureDocker(show) {
   // A Colima profile other than the default one is the one the current context names.
   if (current?.kind === chosen.kind) chosen = current
   show('Starting ' + chosen.name + '…')
-  try {
-    await dockers.start(chosen)
-  } catch (error) {
-    if (ownerChoices().runtime === chosen.kind) ownerChoices().save({ runtime: undefined })
-    return chosen.name + ' did not start. ' + error.message
-  }
-  const name = dockers.contextOf(chosen)
-  if (contexts?.all.includes(name) && contexts.current !== name) useContext(name)
-  // Three minutes, by the clock: a Docker that does not answer yet takes up to 8 s per check.
-  const deadline = Date.now() + 180_000
-  while (Date.now() < deadline) {
-    if (await dockerState() === 'running') {
-      localDocker = chosen
-      return undefined
-    }
-    await new Promise(resolve => setTimeout(resolve, 2000))
-  }
-  return chosen.name + ' started, but Docker is not answering yet. Try again in a moment.'
+  const problem = await dockers.startAndWait(chosen, {
+    start: dockers.start, contexts: dockerContexts, use: useContext, state: dockerState,
+    forget: () => { if (ownerChoices().runtime === chosen.kind) ownerChoices().save({ runtime: undefined }) },
+  })
+  if (!problem) localDocker = chosen
+  return problem
 }
 
 // Once OpenBorg on this computer is open, offers to start its Docker when the owner signs in to the computer, unless

@@ -3,7 +3,8 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
 const { win32 } = require('node:path')
-const { choices, contextOf, fromContext, installed, signInStart, start, startAtSignIn, startCommand } = require('./docker-runtime.cjs')
+const { EventEmitter } = require('node:events')
+const { choices, contextOf, fromContext, installed, launch, remembered, run, signInStart, start, startAndWait, startAtSignIn, startCommand } = require('./docker-runtime.cjs')
 
 // A computer with these files, and commands that answer from `answers` by their command line.
 function computer(platform, files = {}, answers = {}) {
@@ -24,7 +25,7 @@ function computer(platform, files = {}, answers = {}) {
       if (answer instanceof Error) throw answer
       return answer ?? ''
     },
-    spawn: (command, args) => { ran.push({ line: [command, ...args].join(' ') }) },
+    spawn: async (command, args) => { ran.push({ line: [command, ...args].join(' ') }) },
   }
   return system
 }
@@ -140,4 +141,95 @@ test('desktop remembers the Docker to start and the Docker not to ask about agai
   const empty = choices('/data/missing.json', computer('darwin'))
   assert.equal(empty.runtime, undefined)
   assert.deepEqual(empty.declined, [])
+})
+
+test('desktop reaches a Docker through the context it creates while it starts', async () => {
+  // The owner's context is default. Colima creates its own context during its first start, and only that one answers.
+  const contexts = ['default']
+  let using
+  const problem = await startAndWait(colima, {
+    start: async () => { contexts.push('colima') },
+    contexts: async () => ({ current: using ?? 'default', all: [...contexts] }),
+    use: name => { using = name },
+    state: async () => using === 'colima' ? 'running' : 'stopped',
+    forget: () => assert.fail('a Docker that answers is remembered'),
+    sleep: async () => {},
+  })
+  assert.equal(problem, undefined)
+  assert.equal(using, 'colima')
+
+  // Docker Desktop creates its context a little after its app opens: the app keeps looking for it while it waits.
+  let checks = 0
+  using = undefined
+  assert.equal(await startAndWait(desktop, {
+    start: async () => {},
+    contexts: async () => ({ current: 'default', all: ++checks > 2 ? ['default', 'desktop-linux'] : ['default'] }),
+    use: name => { using = name },
+    state: async () => using === 'desktop-linux' ? 'running' : 'stopped',
+    forget: () => assert.fail('a Docker that answers is remembered'),
+    sleep: async () => {},
+  }), undefined)
+  assert.equal(using, 'desktop-linux')
+})
+
+test('desktop forgets the Docker it always starts when it does not start or never answers, and asks again', async () => {
+  const orbstack = { kind: 'orbstack', name: 'OrbStack', app: '/Applications/OrbStack.app' }
+  const found = [orbstack, colima]
+  const system = computer('darwin')
+  const saved = choices('/data/docker.json', system)
+  const attempt = overrides => {
+    let clock = 0
+    return startAndWait(colima, {
+      start: async () => {}, contexts: async () => ({ current: 'default', all: ['default', 'colima'] }), use: () => {},
+      state: async () => 'stopped', forget: () => saved.save({ runtime: undefined }),
+      wait: 180_000, now: () => clock, sleep: async ms => { clock += ms }, ...overrides,
+    })
+  }
+
+  // The owner said always start Colima: the next attempt starts it without asking.
+  saved.save({ runtime: 'colima' })
+  assert.equal(remembered(found, saved.runtime), colima)
+  // Colima starts, but its engine never answers within three minutes.
+  assert.equal(await attempt(), 'Colima started, but Docker is not answering yet. Try again in a moment.')
+  assert.equal(saved.runtime, undefined)
+  assert.equal(JSON.parse(system.written['/data/docker.json']).runtime, undefined)
+  // With two installed and none remembered, the next attempt shows the chooser.
+  assert.equal(remembered(found, choices('/data/docker.json', system).runtime), undefined)
+
+  saved.save({ runtime: 'colima' })
+  assert.equal(await attempt({ start: async () => { throw new Error('lima is missing') } }), 'Colima did not start. lima is missing')
+  assert.equal(saved.runtime, undefined)
+  // The only Docker installed needs no choice.
+  assert.equal(remembered([colima], undefined), colima)
+})
+
+test('desktop reads a masked Docker Engine as off through the command wrapper, which systemctl answers with a failure', async () => {
+  // systemctl is-enabled prints the state on stdout and exits nonzero for a disabled or masked unit.
+  const states = { 'docker.service': ['masked', 1], 'docker.socket': ['disabled', 1] }
+  const linux = { ...computer('linux'), run: (command, args, options) => {
+    assert.equal(command, 'systemctl')
+    const [state, status] = states[args[1]]
+    return run(process.execPath, ['-e', `process.stdout.write(${JSON.stringify(state + '\n')}); process.exit(${status})`], options)
+  } }
+  const engine = { kind: 'engine', name: 'Docker Engine' }
+  assert.equal(await signInStart(engine, linux), 'off')
+  states['docker.service'] = ['disabled', 1]
+  assert.equal(await signInStart(engine, linux), 'unset')
+  states['docker.socket'] = ['enabled', 0]
+  assert.equal(await signInStart(engine, linux), 'on')
+  await assert.rejects(run(process.execPath, ['-e', 'process.stdout.write("masked"); process.exit(1)']), error => error.stdout === 'masked')
+})
+
+test('desktop reports a Docker Desktop on Windows that cannot be launched instead of crashing', async () => {
+  await assert.rejects(launch(process.execPath + '-missing', []), { code: 'ENOENT' })
+  const windows = { ...computer('win32'), spawn: (program, args) => launch(program, args) }
+  await assert.rejects(start({ kind: 'docker-desktop', app: 'C:\\missing\\Docker Desktop.exe' }, windows))
+
+  // A program that runs is detached once it has started.
+  const child = new EventEmitter()
+  let unref = false
+  child.unref = () => { unref = true }
+  const started = launch('Docker Desktop.exe', [], () => { setImmediate(() => child.emit('spawn')); return child })
+  await started
+  assert.equal(unref, true)
 })

@@ -23,8 +23,9 @@ function run(command, args, { timeout = 20_000, env } = {}) {
   return new Promise((resolve, reject) => {
     execFile(command, args, { timeout, windowsHide: true, maxBuffer: 8 << 20, env: env && { ...process.env, ...env } }, (error, stdout, stderr) => {
       if (!error) return resolve(String(stdout))
-      const said = dockerSaid(stderr)
-      reject(new Error(said || error.message))
+      // Some commands answer on stdout and say so with their exit status too, as `systemctl is-enabled` does for a
+      // disabled or masked service, so the failure keeps what the command printed.
+      reject(Object.assign(new Error(dockerSaid(stderr) || error.message), { stdout: String(stdout) }))
     })
   })
 }
@@ -33,8 +34,20 @@ const localSystem = () => ({
   platform: process.platform, home: homedir(), env: process.env, exists: existsSync, run,
   read: file => readFileSync(file, 'utf8'),
   write: (file, text) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text) },
-  spawn: (program, args) => spawn(program, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref(),
+  spawn: launch,
 })
+
+// Starts a program that keeps running on its own. Resolves once it runs, and rejects when it cannot be started.
+function launch(program, args, spawnChild = spawn) {
+  return new Promise((resolve, reject) => {
+    const child = spawnChild(program, args, { detached: true, stdio: 'ignore', windowsHide: true })
+    child.once('error', reject)
+    child.once('spawn', () => {
+      child.unref()
+      resolve()
+    })
+  })
+}
 
 // A command in the folders where the app looks for Docker's own.
 const command = (system, name) => findCommand(name, { env: system.env, platform: system.platform, home: system.home, exists: system.exists })
@@ -81,6 +94,40 @@ function contextOf(runtime) {
   return { 'docker-desktop': 'desktop-linux', orbstack: 'orbstack', engine: 'default' }[runtime.kind]
 }
 
+// The Docker to start without asking: the one the owner said to always start, or the only one installed.
+function remembered(found, runtime) {
+  return found.find(docker => docker.kind === runtime) ?? (found.length === 1 ? found[0] : undefined)
+}
+
+// Starts a Docker and waits up to `wait` for it to answer, through the context that reaches it. Some Dockers create
+// that context only when they first start, so it is looked for after starting and while waiting. Resolves to nothing
+// once Docker answers, or to a sentence saying why not. `forget` drops a remembered choice that did not start or
+// answer, so that the next attempt asks again.
+async function startAndWait(runtime, { start, contexts, use, state, forget, wait = 180_000, every = 2_000, now = Date.now, sleep = delay }) {
+  try {
+    await start(runtime)
+  } catch (error) {
+    forget()
+    return runtime.name + ' did not start. ' + error.message
+  }
+  const name = contextOf(runtime)
+  let reached = false
+  const deadline = now() + wait
+  for (;;) {
+    if (!reached && (await contexts())?.all.includes(name)) {
+      use(name)
+      reached = true
+    }
+    if (await state() === 'running') return undefined
+    if (now() >= deadline) break
+    await sleep(every)
+  }
+  forget()
+  return runtime.name + ' started, but Docker is not answering yet. Try again in a moment.'
+}
+
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+
 // The command that starts a kind, for now and for a login item.
 function startCommand(runtime, platform) {
   if (runtime.kind === 'colima') return [runtime.command, 'start', ...(runtime.profile === 'default' ? [] : ['--profile', runtime.profile])]
@@ -94,7 +141,7 @@ const colimaEnv = runtime => ({ PATH: [...new Set([posix.dirname(runtime.command
 
 async function start(runtime, system = localSystem()) {
   const [program, ...args] = startCommand(runtime, system.platform)
-  if (system.platform === 'win32') return void system.spawn(program, args)
+  if (system.platform === 'win32') return void await system.spawn(program, args)
   await system.run(program, args, { timeout: 300_000, ...(runtime.kind === 'colima' && { env: colimaEnv(runtime) }) })
 }
 
@@ -119,8 +166,9 @@ function desktopSetting(system) {
 const launchAgent = (system, runtime) => paths(system).join(system.home, 'Library', 'LaunchAgents', label(runtime) + '.plist')
 const xdgAutostart = (system, runtime) => autostartFile(label(runtime), system.env, system.home)
 
+// What a command printed, whether it succeeded or not, or what went wrong when it printed nothing.
 async function quietly(promise) {
-  try { return (await promise).trim() } catch (error) { return String(error.message).trim() }
+  try { return (await promise).trim() } catch (error) { return String(error.stdout?.trim() || error.message).trim() }
 }
 
 // Whether a kind starts when the owner signs in: 'on', 'off' when the owner turned it off in that Docker's own
@@ -148,7 +196,7 @@ async function signInStart(runtime, system = localSystem()) {
   const state = await quietly(system.run('systemctl', ['is-enabled', 'docker.service']))
   const socket = await quietly(system.run('systemctl', ['is-enabled', 'docker.socket']))
   if (state === 'enabled' || socket === 'enabled') return 'on'
-  return state === 'masked' ? 'off' : 'unset'
+  return state.startsWith('masked') ? 'off' : 'unset'
 }
 
 const runKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
@@ -208,4 +256,4 @@ function choices(file, system = localSystem()) {
   }
 }
 
-module.exports = { choices, contextOf, desktopSetting, fromContext, installed, label, names, signInPlace, signInStart, start, startAtSignIn, startCommand }
+module.exports = { choices, contextOf, desktopSetting, fromContext, installed, label, launch, names, remembered, run, signInPlace, signInStart, start, startAndWait, startAtSignIn, startCommand }
